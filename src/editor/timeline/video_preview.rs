@@ -1999,8 +1999,6 @@ mod bench_tests {
         let meta = sess.metadata().clone();
         let jump_thresh_ms = ((1000 / meta.fps.clamp(15, 120)) * 2 + 8) as u64;
         sess.set_preview_playing(true, Some(0));
-        let timer = crate::recorder::priority::TimerPeriodGuard::new(1);
-        let hrt = crate::recorder::priority::HighResWaitableTimer::new();
         let start = Instant::now();
         let mut prev_pull = Instant::now();
         let mut gaps_us = Vec::with_capacity(120);
@@ -2027,13 +2025,8 @@ mod bench_tests {
                     empty_misses += 1;
                 }
             }
-            if let Some(ref tmr) = hrt {
-                tmr.sleep_us(16_000);
-            } else {
-                std::thread::sleep(Duration::from_millis(16));
-            }
+            std::thread::sleep(Duration::from_millis(16));
         }
-        drop(timer);
         drop(sess);
         stop_load.store(true, Ordering::Release);
         for w in workers {

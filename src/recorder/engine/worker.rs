@@ -215,7 +215,8 @@ fn step_res_scale_at_boundary(
     false
 }
 
-#[cfg(windows)]
+// Portable failure-streak bookkeeping: kept for the watchdog tests and for
+// the Linux capture backend, which will reuse it.
 fn record_conv_failure_step(
     watchdog: &mut FreshnessWatchdog,
     has_pending_staged_frame: &mut bool,

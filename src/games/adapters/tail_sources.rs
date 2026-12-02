@@ -258,19 +258,46 @@ impl FileIdentity {
                 }
             }
         }
+        // Unix equivalent of volume serial + file index: device + inode.
+        // Without this the only identity was a head hash, which is unstable
+        // while a log is still growing (45 bytes hashed, then 50) and made the
+        // tailer treat every append as a rotation and re-read from offset 0.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            base.volume_serial = Some(meta.dev() as u32);
+            base.file_index = Some(meta.ino());
+        }
         if base.file_index.is_none() {
             if let Ok(mut f) = std::fs::File::open(path) {
                 use std::io::Read;
                 let mut head = [0u8; 64];
-                if let Ok(n) = f.read(&mut head) {
-                    if n > 0 {
-                        base.head_hash = Some(fnv1a_64(&head[..n]));
-                    }
+                // read() may return fewer bytes than asked for, and short reads
+                // over a growing file made the hash change between polls, which
+                // looked like log rotation. Fill the window properly.
+                let n = read_full_head(&mut f, &mut head);
+                if n > 0 {
+                    base.head_hash = Some(fnv1a_64(&head[..n]));
                 }
             }
         }
         base
     }
+}
+
+/// Fill `buf` as far as the file allows, tolerating short reads.
+fn read_full_head(f: &mut std::fs::File, buf: &mut [u8]) -> usize {
+    use std::io::Read;
+    let mut filled = 0;
+    while filled < buf.len() {
+        match f.read(&mut buf[filled..]) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(ref e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+    filled
 }
 
 #[cfg(windows)]
@@ -410,3 +437,4 @@ impl EventSource for TailSource {
         }
     }
 }
+
