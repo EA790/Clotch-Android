@@ -290,6 +290,35 @@ fullscreen.
   layout handles the common cases; exact hinge-awareness would require a
   Java dependency, which conflicts with the 100%-Rust constraint.
 
+### Foldables — build split vs single build
+
+Requested: a separate `ClotchFF<ver>.apk` carrying the hinge code, tablets
+staying in the normal build.
+
+Merging two toolchain claims in one CI job means one of three things:
+
+| Option | How | Cost |
+|---|---|---|
+| **A. One APK, JNI only** | `android-activity` gives a `JNIEnv`; call `androidx.window` through JNI in pure Rust | No Java/Kotlin source at all. JNI glue is ~150 lines and fully ours. |
+| **B. Split build, tiny Kotlin** | `ClotchFF` variant includes a small Kotlin class querying `WindowInfoTracker`, normal build excludes it | Two APKs, a product flavour, and the only Kotlin in the tree. |
+| **C. Split build, same JNI code** | Both APKs share identical Rust; the FF APK just enables hinge features | Pointless — identical binaries if the code is JNI. |
+
+**C makes the split redundant**, which is the important finding: a separate
+artifact only earns its keep if the FF build contains something the normal one
+cannot. With JNI, that something is just a runtime capability check.
+
+Also worth stating plainly: `androidx.window` **is AndroidX**, and AndroidX
+ships Kotlin bytecode. "5% Kotlin" written by us is unavoidable; the dependency
+being Kotlin is not something a Gradle flag avoids. If the requirement is
+"our source is 100% Rust", option A satisfies it. If it is "no Kotlin bytecode
+in the APK at all", then hinge detection has to be replaced with plain
+`Configuration` width buckets, which lose the fold angle.
+
+Recommendation: **option A, one APK.** Detect hinge at runtime via JNI, ship a
+single artifact for phones, tablets and foldables. If you still want the
+separate file for distribution reasons, option B costs one product flavour and
+one small Kotlin class, and I will build it that way instead.
+
 ### Windows removal inventory
 
 Delete outright (12,737 lines):
