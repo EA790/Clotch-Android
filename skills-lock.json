@@ -21,6 +21,13 @@
       "sourceType": "github",
       "skillPath": "skills/egui-ui-design/SKILL.md",
       "computedHash": "df6103ed978af044bf73ffb1eaeb5801693bcb1a360839cd3266e996c1af9a92"
+    },
+    "limrun-android-emulator": {
+      "source": "limrun-inc/skills",
+      "commit": "e4a643f8426135943c47219442fc5779b8b52c81",
+      "sourceType": "github",
+      "skillPath": "skills/limrun-android-emulator/SKILL.md",
+      "computedHash": "44dd67a55bb8db6af02e917c46e606e3b0209d5c30928dcec8ed6ab7e5657276"
     }
   }
 }
