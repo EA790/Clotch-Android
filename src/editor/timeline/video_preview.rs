@@ -370,7 +370,7 @@ impl Drop for PooledFrame {
             if pool.len() < FRAME_POOL_CAP {
                 pool.push(buf);
             }
-        }
+        };
     }
 }
 
