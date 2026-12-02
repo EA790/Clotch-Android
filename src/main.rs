@@ -6,6 +6,8 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 pub mod audio;
+#[cfg(target_os = "android")]
+pub mod android_entry;
 pub mod bridge;
 pub mod clips;
 pub mod core;

@@ -347,8 +347,7 @@ impl UiBridge {
         thumb_path: Option<&Path>,
     ) -> Result<(), String> {
         if video_path.exists() {
-            trash::delete(video_path)
-                .map_err(|e| format!("Failed to move clip to Recycle Bin: {e}"))?;
+            move_to_trash(video_path)?;
         }
         let _ = crate::clips::delete_clip_transactional(video_path);
         if let Some(tp) = thumb_path {
@@ -1337,5 +1336,26 @@ mod tests {
             bridge.apply_setting_by_path("Settings -> Capture -> Unknown", "val"),
             Err(SettingsError::UnknownSettingPath { .. })
         ));
+    }
+}
+/// Move a file to the platform trash / recycle bin.
+///
+/// `trash` has no Android backend, and Android has no user-visible ``recycle
+/// bin'' for app-private files either: the platform equivalent is to drop the
+/// file from the app's own storage. Keeping this behind one function means the
+/// call site stays platform-agnostic.
+fn move_to_trash(path: &Path) -> Result<(), String> {
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    {
+        trash::delete(path).map_err(|e| format!("Failed to move clip to trash: {e}"))
+    }
+    #[cfg(target_os = "android")]
+    {
+        std::fs::remove_file(path).map_err(|e| format!("Failed to delete clip: {e}"))
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "android", windows)))]
+    {
+        let _ = path;
+        Err("Deleting clips is not supported on this platform".to_string())
     }
 }
