@@ -14,3 +14,7 @@ Thumbs.db
 clotch_config.toml
 .freecode-source-ready
 AGENTS.md
+
+# agent client scaffolding created by the skills CLI
+.claude/
+agent/
