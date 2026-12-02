@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crossbeam_channel::Sender;
 use eframe::egui::{
     self, Align, Color32, ColorImage, CursorIcon, FontId, Id, Key, Layout, Margin, Modifiers, Pos2,
-    Rect, RichText, Rounding, ScrollArea, Sense, Stroke, TextureOptions, UiBuilder, Vec2,
+    Rect, RichText, CornerRadius, ScrollArea, Sense, Stroke, TextureOptions, UiBuilder, Vec2,
 };
 
 use crate::audio::AudioInputDeviceInfo;
@@ -71,8 +71,8 @@ impl ClotchGuiApp {
         egui::Frame::none()
             .fill(c.surface)
             .stroke(Stroke::new(1.0_f32, c.border_strong))
-            .rounding(Rounding::same(6.0))
-            .inner_margin(Margin::symmetric(16.0, 14.0))
+            .rounding(CornerRadius::same(6))
+            .inner_margin(Margin::symmetric(16, 14))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
@@ -310,8 +310,8 @@ impl ClotchGuiApp {
         egui::Frame::none()
             .fill(c.surface)
             .stroke(Stroke::new(1.0_f32, c.border))
-            .rounding(Rounding::same(6.0))
-            .inner_margin(Margin::symmetric(16.0, 11.0))
+            .rounding(CornerRadius::same(6))
+            .inner_margin(Margin::symmetric(16, 11))
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
@@ -327,8 +327,8 @@ impl ClotchGuiApp {
                         egui::Frame::none()
                             .fill(c.surface_2)
                             .stroke(Stroke::new(1.0_f32, c.border))
-                            .rounding(Rounding::same(4.0))
-                            .inner_margin(Margin::symmetric(7.0, 2.0))
+                            .rounding(CornerRadius::same(4))
+                            .inner_margin(Margin::symmetric(7, 2))
                             .show(ui, |ui| {
                                 ui.label(RichText::new(rank_str).size(11.5).color(c.text_2));
                             });
@@ -773,10 +773,9 @@ impl ClotchGuiApp {
                     let p = ui.painter();
                     p.rect(
                         rect,
-                        Rounding::same(6.0),
+                        CornerRadius::same(6),
                         c.surface,
-                        Stroke::new(1.0_f32, c.border),
-                    );
+                        Stroke::new(1.0_f32, c.border), egui::StrokeKind::Middle,);
                     p.text(
                         Pos2::new(rect.min.x + 14.0, rect.min.y + 18.0),
                         egui::Align2::LEFT_CENTER,
@@ -824,8 +823,8 @@ impl ClotchGuiApp {
             egui::Frame::none()
                 .fill(c.surface)
                 .stroke(Stroke::new(1.0_f32, c.border))
-                .rounding(Rounding::same(6.0))
-                .inner_margin(Margin::symmetric(18.0, 20.0))
+                .rounding(CornerRadius::same(6))
+                .inner_margin(Margin::symmetric(18, 20))
                 .show(ui, |ui| {
                     ui.label(
                         RichText::new("no matches logged for this filter yet")
@@ -886,8 +885,8 @@ impl ClotchGuiApp {
                         c.border
                     },
                 ))
-                .rounding(Rounding::same(6.0))
-                .inner_margin(Margin::symmetric(14.0, 9.0))
+                .rounding(CornerRadius::same(6))
+                .inner_margin(Margin::symmetric(14, 9))
                 .show(ui, |ui| {
                     let mode_norm =
                         crate::stats::models::normalize_game_mode(&rec.game, &rec.mode);
@@ -896,7 +895,7 @@ impl ClotchGuiApp {
                         let (bar_r, _) =
                             ui.allocate_exact_size(Vec2::new(3.0, 22.0), Sense::hover());
                         ui.painter()
-                            .rect_filled(bar_r, Rounding::same(1.5), bar_col);
+                            .rect_filled(bar_r, CornerRadius::same(2), bar_col);
 
                         let score_str = match (rec.score_for, rec.score_against) {
                             (Some(sf), Some(sa)) if sf > 0 || sa > 0 => format!("{sf}:{sa}"),

@@ -16,6 +16,7 @@ pub mod editor;
 pub mod games;
 pub mod gui;
 pub mod integrations;
+pub mod platform;
 pub mod recorder;
 pub mod stats;
 pub mod tracker;

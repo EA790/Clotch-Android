@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crossbeam_channel::Sender;
 use eframe::egui::{
     self, Align, Color32, ColorImage, CursorIcon, FontId, Id, Key, Layout, Margin, Modifiers, Pos2, Rect,
-    RichText, Rounding, ScrollArea, Sense, Shape, Stroke, TextureOptions, UiBuilder, Vec2,
+    RichText, CornerRadius, ScrollArea, Sense, Shape, Stroke, TextureOptions, UiBuilder, Vec2,
 };
 
 use crate::audio::AudioInputDeviceInfo;
@@ -757,7 +757,7 @@ impl ClotchGuiApp {
                                 )
                                 .fill(c.accent)
                                 .stroke(Stroke::NONE)
-                                .rounding(Rounding::same(2.0)),
+                                .rounding(CornerRadius::same(2)),
                             );
                             if open_ed_btn.clicked() {
                                 switch_to_editor = true;
@@ -820,7 +820,7 @@ impl ClotchGuiApp {
                                 );
                                 ui.painter().rect_filled(
                                     stage_rect,
-                                    Rounding::ZERO,
+                                    CornerRadius::ZERO,
                                     c.stage_bg,
                                 );
 
@@ -867,7 +867,7 @@ impl ClotchGuiApp {
                                 }
                                 ui.painter().rect_filled(
                                     bar_rect,
-                                    Rounding::ZERO,
+                                    CornerRadius::ZERO,
                                     Color32::from_rgba_unmultiplied(12, 12, 14, 195),
                                 );
 
@@ -878,7 +878,7 @@ impl ClotchGuiApp {
                                     Vec2::new(stage_rect.width() * prog_frac, 2.0),
                                 );
                                 ui.painter()
-                                    .rect_filled(prog_line, Rounding::ZERO, c.accent);
+                                    .rect_filled(prog_line, CornerRadius::ZERO, c.accent);
 
                                 let play_lbl = if ed.is_playing { "Pause" } else { "Play" };
                                 ui.painter().text(
@@ -910,9 +910,8 @@ impl ClotchGuiApp {
 
                                 ui.painter().rect_stroke(
                                     stage_rect,
-                                    Rounding::ZERO,
-                                    Stroke::new(1.0_f32, c.border),
-                                );
+                                    CornerRadius::ZERO,
+                                    Stroke::new(1.0_f32, c.border), egui::StrokeKind::Middle,);
 
                                 if stage_resp.hovered() {
                                     ctx.set_cursor_icon(CursorIcon::PointingHand);
@@ -1146,7 +1145,7 @@ impl ClotchGuiApp {
                                         ctx.set_cursor_icon(CursorIcon::PointingHand);
                                         ui.painter().rect_filled(
                                             er,
-                                            Rounding::same(2.0),
+                                            CornerRadius::same(2),
                                             c.surface_2,
                                         );
                                     }
@@ -1282,7 +1281,7 @@ impl ClotchGuiApp {
                     egui::Button::new(RichText::new("...").size(13.0).color(text_sub))
                         .fill(c.surface)
                         .stroke(Stroke::new(1.0_f32, card_border))
-                        .rounding(Rounding::same(2.0)),
+                        .rounding(CornerRadius::same(2)),
                 );
                 if more_btn.clicked() {
                     right_top_ui.memory_mut(|m| m.toggle_popup(menu_id));
@@ -1349,7 +1348,7 @@ impl ClotchGuiApp {
                                 Sense::click(),
                             );
                             ui.painter()
-                                .rect_filled(stage_rect, Rounding::ZERO, stage_black);
+                                .rect_filled(stage_rect, CornerRadius::ZERO, stage_black);
 
                             let src_ar = if ed.source_width > 0
                                 && ed.source_height > 0
@@ -1418,7 +1417,7 @@ impl ClotchGuiApp {
                                             vid_rect.min,
                                             Pos2::new(vid_rect.right(), crop_screen.top()),
                                         ),
-                                        Rounding::ZERO,
+                                        CornerRadius::ZERO,
                                         dim_col,
                                     );
                                 }
@@ -1428,7 +1427,7 @@ impl ClotchGuiApp {
                                             Pos2::new(vid_rect.left(), crop_screen.bottom()),
                                             vid_rect.max,
                                         ),
-                                        Rounding::ZERO,
+                                        CornerRadius::ZERO,
                                         dim_col,
                                     );
                                 }
@@ -1438,7 +1437,7 @@ impl ClotchGuiApp {
                                             Pos2::new(vid_rect.left(), crop_screen.top()),
                                             Pos2::new(crop_screen.left(), crop_screen.bottom()),
                                         ),
-                                        Rounding::ZERO,
+                                        CornerRadius::ZERO,
                                         dim_col,
                                     );
                                 }
@@ -1448,15 +1447,14 @@ impl ClotchGuiApp {
                                             Pos2::new(crop_screen.right(), crop_screen.top()),
                                             Pos2::new(vid_rect.right(), crop_screen.bottom()),
                                         ),
-                                        Rounding::ZERO,
+                                        CornerRadius::ZERO,
                                         dim_col,
                                     );
                                 }
                                 ui.painter().rect_stroke(
                                     crop_screen,
-                                    Rounding::same(2.0),
-                                    Stroke::new(1.5_f32, accent_blue),
-                                );
+                                    CornerRadius::same(2),
+                                    Stroke::new(1.5_f32, accent_blue), egui::StrokeKind::Middle,);
 
                                 let crop_inter = ui.interact(
                                     vid_rect.expand(10.0),
@@ -1605,9 +1603,8 @@ impl ClotchGuiApp {
 
                             ui.painter().rect_stroke(
                                 stage_rect,
-                                Rounding::ZERO,
-                                Stroke::new(1.0_f32, card_border),
-                            );
+                                CornerRadius::ZERO,
+                                Stroke::new(1.0_f32, card_border), egui::StrokeKind::Middle,);
 
                             ui.add_space(12.0);
 
@@ -1682,7 +1679,7 @@ impl ClotchGuiApp {
                             }
 
                             ui.painter()
-                                .rect_filled(tl_rect, Rounding::ZERO, c.surface);
+                                .rect_filled(tl_rect, CornerRadius::ZERO, c.surface);
 
                             let prog_segs = ed.segment_model.program_segments();
                             let hot_piece = ed.piece_here(dur);
@@ -1812,7 +1809,7 @@ impl ClotchGuiApp {
                                 let seg_rect = seg_cache.rect;
                                 ui.painter().rect_filled(
                                     seg_rect,
-                                    Rounding::ZERO,
+                                    CornerRadius::ZERO,
                                     Color32::from_rgb(24, 25, 29),
                                 );
                                 if !seg_cache.tiles.is_empty() {
@@ -1841,7 +1838,7 @@ impl ClotchGuiApp {
                                     }
                                     ui.painter().rect_filled(
                                         seg_rect,
-                                        Rounding::ZERO,
+                                        CornerRadius::ZERO,
                                         Color32::from_rgba_unmultiplied(12, 13, 16, 48),
                                     );
                                 }
@@ -1849,17 +1846,16 @@ impl ClotchGuiApp {
                                 if is_hot {
                                     ui.painter().rect_filled(
                                         seg_rect,
-                                        Rounding::ZERO,
+                                        CornerRadius::ZERO,
                                         Color32::from_rgba_unmultiplied(255, 255, 255, 26),
                                     );
                                     ui.painter().rect_stroke(
                                         seg_rect.shrink(0.5),
-                                        Rounding::ZERO,
+                                        CornerRadius::ZERO,
                                         Stroke::new(
                                             1.0_f32,
                                             Color32::from_rgba_unmultiplied(255, 255, 255, 170),
-                                        ),
-                                    );
+                                        ), egui::StrokeKind::Middle,);
                                 }
                             }
 
@@ -1880,7 +1876,7 @@ impl ClotchGuiApp {
                                         tl_rect.min,
                                         Pos2::new(trim_l_x, tl_rect.bottom()),
                                     ),
-                                    Rounding::ZERO,
+                                    CornerRadius::ZERO,
                                     Color32::from_rgba_unmultiplied(8, 8, 10, 185),
                                 );
                             }
@@ -1890,7 +1886,7 @@ impl ClotchGuiApp {
                                         Pos2::new(trim_r_x, tl_rect.top()),
                                         tl_rect.max,
                                     ),
-                                    Rounding::ZERO,
+                                    CornerRadius::ZERO,
                                     Color32::from_rgba_unmultiplied(8, 8, 10, 185),
                                 );
                             }
@@ -1918,9 +1914,8 @@ impl ClotchGuiApp {
 
                             ui.painter().rect_stroke(
                                 tl_rect,
-                                Rounding::ZERO,
-                                Stroke::new(1.0_f32, card_border),
-                            );
+                                CornerRadius::ZERO,
+                                Stroke::new(1.0_f32, card_border), egui::StrokeKind::Middle,);
 
                             if (tl_resp.drag_started() || tl_resp.clicked()) && ed.is_playing {
                                 ed.is_playing = false;
@@ -2141,7 +2136,7 @@ impl ClotchGuiApp {
                                     )
                                     .fill(c.surface_2)
                                     .stroke(Stroke::new(1.0_f32, card_border))
-                                    .rounding(Rounding::same(2.0)),
+                                    .rounding(CornerRadius::same(2)),
                                 );
                                 if chop_btn.clicked() {
                                     if ed.is_playing {
@@ -2173,7 +2168,7 @@ impl ClotchGuiApp {
                                     )
                                     .fill(c.surface_2)
                                     .stroke(Stroke::new(1.0_f32, card_border))
-                                    .rounding(Rounding::same(2.0))
+                                    .rounding(CornerRadius::same(2))
                                     .min_size(Vec2::new(96.0, 26.0)),
                                 );
                                 if yeet_btn.clicked() && ed.yeet_piece(dur) {
@@ -2302,13 +2297,13 @@ impl ClotchGuiApp {
                                 if p_active {
                                     ui.painter().rect_filled(
                                         p_rect,
-                                        Rounding::same(2.0),
+                                        CornerRadius::same(2),
                                         c.accent_soft,
                                     );
                                 } else if p_resp.hovered() {
                                     ui.painter().rect_filled(
                                         p_rect,
-                                        Rounding::same(2.0),
+                                        CornerRadius::same(2),
                                         c.surface_2,
                                     );
                                 }
@@ -2492,14 +2487,14 @@ impl ClotchGuiApp {
                                     Sense::hover(),
                                 );
                                 ui.painter()
-                                    .rect_filled(p_rect, Rounding::same(2.0), c.surface_2);
+                                    .rect_filled(p_rect, CornerRadius::same(2), c.surface_2);
                                 let fill_w = (bar_w * (pct / 100.0)).clamp(2.0, bar_w);
                                 ui.painter().rect_filled(
                                     Rect::from_min_size(
                                         p_rect.min,
                                         Vec2::new(fill_w, p_rect.height()),
                                     ),
-                                    Rounding::same(2.0),
+                                    CornerRadius::same(2),
                                     accent_blue,
                                 );
                                 ui.add_space(8.0);
@@ -2512,7 +2507,7 @@ impl ClotchGuiApp {
                                     )
                                     .fill(c.danger_soft)
                                     .stroke(Stroke::new(1.0_f32, c.danger))
-                                    .rounding(Rounding::same(2.0)),
+                                    .rounding(CornerRadius::same(2)),
                                 );
                                 if btn_r.clicked() {
                                     cancel_save = true;
@@ -2527,7 +2522,7 @@ impl ClotchGuiApp {
                                     )
                                     .fill(accent_blue)
                                     .stroke(Stroke::NONE)
-                                    .rounding(Rounding::same(2.0))
+                                    .rounding(CornerRadius::same(2))
                                     .min_size(Vec2::new(right_col_w, 36.0)),
                                 );
                                 if exp_btn.clicked() {
@@ -2550,7 +2545,7 @@ impl ClotchGuiApp {
                                     )
                                     .fill(c.bg)
                                     .stroke(Stroke::new(1.0_f32, card_border))
-                                    .rounding(Rounding::same(2.0))
+                                    .rounding(CornerRadius::same(2))
                                     .min_size(Vec2::new(right_col_w, 36.0)),
                                 );
                                 if save_new_btn.clicked() {
@@ -2696,12 +2691,11 @@ impl ClotchGuiApp {
                 );
             } else {
                 ui.painter()
-                    .rect_filled(app_icon_rect, Rounding::same(3.0), c.surface_2);
+                    .rect_filled(app_icon_rect, CornerRadius::same(3), c.surface_2);
                 ui.painter().rect_stroke(
                     app_icon_rect,
-                    Rounding::same(3.0),
-                    Stroke::new(1.0_f32, c.border_strong),
-                );
+                    CornerRadius::same(3),
+                    Stroke::new(1.0_f32, c.border_strong), egui::StrokeKind::Middle,);
                 let initial = st
                     .label
                     .chars()
@@ -2769,7 +2763,7 @@ impl ClotchGuiApp {
             };
             let solo_text_col = if st.solo { c.accent_text } else { c.text_2 };
             ui.painter()
-                .rect_filled(solo_rect, Rounding::same(3.0), solo_bg);
+                .rect_filled(solo_rect, CornerRadius::same(3), solo_bg);
             ui.painter().text(
                 solo_rect.center(),
                 egui::Align2::CENTER_CENTER,
@@ -2817,7 +2811,7 @@ impl ClotchGuiApp {
             Pos2::new(track_right, cy + bar_h * 0.5),
         );
         ui.painter()
-            .rect_filled(bg_bar, Rounding::same(2.0), c.border_strong);
+            .rect_filled(bg_bar, CornerRadius::same(2), c.border_strong);
 
         let disp_pct = if effective_muted { 0 } else { st.volume_pct };
         let frac = (disp_pct as f32 / 200.0).clamp(0.0, 1.0);
@@ -2829,7 +2823,7 @@ impl ClotchGuiApp {
             );
             let fill_col = if effective_muted { c.text_3 } else { c.accent };
             ui.painter()
-                .rect_filled(fill_bar, Rounding::same(2.0), fill_col);
+                .rect_filled(fill_bar, CornerRadius::same(2), fill_col);
         }
 
         let thumb_col = if effective_muted {
@@ -2839,7 +2833,7 @@ impl ClotchGuiApp {
         };
         let handle_rect = Rect::from_center_size(Pos2::new(thumb_x, cy), Vec2::new(7.0, 13.0));
         ui.painter()
-            .rect_filled(handle_rect, Rounding::same(2.0), thumb_col);
+            .rect_filled(handle_rect, CornerRadius::same(2), thumb_col);
 
         let right_status_lbl = if stem_disabled {
             "N/A".to_string()
@@ -2903,9 +2897,9 @@ impl ClotchGuiApp {
             c.border
         };
         ui.painter()
-            .rect_filled(rect, Rounding::same(7.0), c.surface_2);
+            .rect_filled(rect, CornerRadius::same(7), c.surface_2);
         ui.painter()
-            .rect_stroke(rect, Rounding::same(7.0), Stroke::new(1.0_f32, border_col));
+            .rect_stroke(rect, CornerRadius::same(7), Stroke::new(1.0_f32, border_col), egui::StrokeKind::Middle,);
 
         if resp.clicked() {
             ui.memory_mut(|m| m.toggle_popup(popup_id));
@@ -2977,7 +2971,7 @@ impl ClotchGuiApp {
     ) {
         let stroke = Stroke::new(1.4_f32, col);
         let body = Rect::from_center_size(Pos2::new(center.x - 3.0, center.y), Vec2::new(3.2, 4.6));
-        painter.rect_filled(body, Rounding::same(0.8), col);
+        painter.rect_filled(body, CornerRadius::same(1), col);
         let cone = vec![
             Pos2::new(center.x - 1.8, center.y - 2.3),
             Pos2::new(center.x + 1.8, center.y - 5.0),

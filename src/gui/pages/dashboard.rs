@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crossbeam_channel::Sender;
 use eframe::egui::{
     self, Align, Color32, ColorImage, CursorIcon, FontId, Id, Key, Layout, Margin, Modifiers, Pos2,
-    Rect, RichText, Rounding, ScrollArea, Sense, Stroke, TextureOptions, UiBuilder, Vec2,
+    Rect, RichText, CornerRadius, ScrollArea, Sense, Stroke, TextureOptions, UiBuilder, Vec2,
 };
 
 use crate::audio::AudioInputDeviceInfo;
@@ -432,17 +432,17 @@ impl ClotchGuiApp {
         let (card_rect, _) = ui.allocate_exact_size(Vec2::new(card_w, card_h), Sense::hover());
         let p = ui.painter();
 
-        p.rect_filled(card_rect, Rounding::same(12.0), c.surface);
+        p.rect_filled(card_rect, CornerRadius::same(12), c.surface);
         p.rect_filled(
             Rect::from_min_max(
                 card_rect.min,
                 Pos2::new(card_rect.max.x, card_rect.min.y + 135.0),
             ),
-            Rounding {
-                nw: 12.0,
-                ne: 12.0,
-                sw: 0.0,
-                se: 0.0,
+            CornerRadius {
+                nw: 12,
+                ne: 12,
+                sw: 0,
+                se: 0,
             },
             c.accent_soft,
         );
@@ -455,9 +455,8 @@ impl ClotchGuiApp {
         );
         p.rect_stroke(
             card_rect,
-            Rounding::same(12.0),
-            Stroke::new(1.5_f32, c.accent),
-        );
+            CornerRadius::same(12),
+            Stroke::new(1.5_f32, c.accent), egui::StrokeKind::Middle,);
 
         let yr_str = if w.year > 0 {
             format!("Clotch Wrapped · {}", w.year)
@@ -554,10 +553,9 @@ impl ClotchGuiApp {
                 Rect::from_min_size(Pos2::new(mx, card_rect.min.y + 154.0), Vec2::new(m_w, 94.0));
             p.rect(
                 m_rect,
-                Rounding::same(8.0),
+                CornerRadius::same(8),
                 c.surface_2,
-                Stroke::new(1.0_f32, c.border),
-            );
+                Stroke::new(1.0_f32, c.border), egui::StrokeKind::Middle,);
             p.text(
                 Pos2::new(m_rect.min.x + 12.0, m_rect.min.y + 20.0),
                 egui::Align2::LEFT_CENTER,
@@ -587,10 +585,9 @@ impl ClotchGuiApp {
         );
         p.rect(
             mid_rect,
-            Rounding::same(8.0),
+            CornerRadius::same(8),
             c.surface_2,
-            Stroke::new(1.0_f32, c.border),
-        );
+            Stroke::new(1.0_f32, c.border), egui::StrokeKind::Middle,);
         p.text(
             Pos2::new(mid_rect.min.x + 16.0, mid_rect.min.y + 22.0),
             egui::Align2::LEFT_CENTER,
@@ -659,12 +656,12 @@ impl ClotchGuiApp {
                 c.text,
             );
             let bg_r = Rect::from_min_size(Pos2::new(bx, by + 11.0), Vec2::new(bw, 7.0));
-            p.rect_filled(bg_r, Rounding::same(3.5), c.border);
+            p.rect_filled(bg_r, CornerRadius::same(4), c.border);
             if tot_w_hits > 0 {
                 let fw = (bw * ((pct as f32) / 100.0).clamp(0.0, 1.0)).max(2.0);
                 p.rect_filled(
                     Rect::from_min_size(bg_r.min, Vec2::new(fw, 7.0)),
-                    Rounding::same(3.5),
+                    CornerRadius::same(4),
                     col,
                 );
             }
@@ -676,10 +673,9 @@ impl ClotchGuiApp {
         );
         p.rect(
             bot_rect,
-            Rounding::same(8.0),
+            CornerRadius::same(8),
             c.surface_2,
-            Stroke::new(1.0_f32, c.border),
-        );
+            Stroke::new(1.0_f32, c.border), egui::StrokeKind::Middle,);
         let peak_items = [
             ("Aces", format!("{}", w.total_aces)),
             ("Clutches", format!("{}", w.total_clutches)),

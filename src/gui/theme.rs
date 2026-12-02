@@ -2,7 +2,7 @@
 use std::path::Path;
 use eframe::egui::{
     self, Align, Color32, CursorIcon, FontData, FontDefinitions, FontFamily, FontId, Key, Layout,
-    Modifiers, Pos2, Rect, RichText, Margin, Rounding, Sense, Stroke, UiBuilder, Vec2,
+    Modifiers, Pos2, Rect, RichText, Margin, CornerRadius, Sense, Stroke, UiBuilder, Vec2,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -91,7 +91,7 @@ pub fn draw_sidebar_vector_icon(painter: &egui::Painter, center: Pos2, kind: &st
                         Pos2::new(center.x + dx - 1.0, center.y + dy - 1.0),
                         Vec2::new(4.2, 4.2),
                     );
-                    painter.rect_filled(r, Rounding::same(1.0), col);
+                    painter.rect_filled(r, CornerRadius::same(1), col);
                 }
             }
         }
@@ -158,8 +158,8 @@ pub fn draw_sidebar_vector_icon(painter: &egui::Painter, center: Pos2, kind: &st
         "pause" => {
             let l_rect = Rect::from_center_size(Pos2::new(center.x - 2.4, center.y), Vec2::new(2.2, 9.2));
             let r_rect = Rect::from_center_size(Pos2::new(center.x + 2.4, center.y), Vec2::new(2.2, 9.2));
-            painter.rect_filled(l_rect, Rounding::same(0.8), col);
-            painter.rect_filled(r_rect, Rounding::same(0.8), col);
+            painter.rect_filled(l_rect, CornerRadius::same(1), col);
+            painter.rect_filled(r_rect, CornerRadius::same(1), col);
         }
         "more" => {
             for dx in [-4.2f32, 0.0, 4.2] {
@@ -223,10 +223,10 @@ pub fn draw_sidebar_nav_row(
         }
         if active {
             ui.painter()
-                .rect_filled(rect, Rounding::same(2.0), c.accent_soft);
+                .rect_filled(rect, CornerRadius::same(2), c.accent_soft);
         } else if resp.hovered() {
             ui.painter()
-                .rect_filled(rect, Rounding::same(2.0), c.surface_2);
+                .rect_filled(rect, CornerRadius::same(2), c.surface_2);
         }
 
         let fg_col = if active || resp.hovered() {
@@ -276,10 +276,9 @@ pub fn draw_danger_button(ui: &mut egui::Ui, label: &str, c: ThemeColors) -> egu
     };
     ui.painter().rect(
         rect,
-        Rounding::same(6.0),
+        CornerRadius::same(6),
         fill,
-        Stroke::new(1.0_f32, c.danger),
-    );
+        Stroke::new(1.0_f32, c.danger), egui::StrokeKind::Middle,);
     ui.painter().galley(
         Pos2::new(
             rect.center().x - galley.size().x * 0.5,
@@ -448,7 +447,7 @@ pub fn draw_toggle_switch(ui: &mut egui::Ui, on: &mut bool, c: ThemeColors) -> b
         changed = true;
     }
     let bg = if *on { c.accent } else { c.border_strong };
-    ui.painter().rect_filled(rect, Rounding::same(10 as f32), bg);
+    ui.painter().rect_filled(rect, CornerRadius::same(10), bg);
     let knob_x = if *on {
         rect.max.x - 10.0
     } else {
@@ -475,8 +474,8 @@ pub fn draw_segmented_buttons(
     egui::Frame::none()
         .fill(c.surface)
         .stroke(Stroke::new(1.0_f32, c.border))
-        .rounding(Rounding::same(6 as f32))
-        .inner_margin(Margin::same(2.0))
+        .rounding(CornerRadius::same(6))
+        .inner_margin(Margin::same(2))
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             for &opt in options.iter() {
@@ -494,10 +493,10 @@ pub fn draw_segmented_buttons(
                 }
                 if active {
                     ui.painter()
-                        .rect_filled(rect, Rounding::same(4 as f32), c.accent);
+                        .rect_filled(rect, CornerRadius::same(4), c.accent);
                 } else if resp.hovered() {
                     ui.painter()
-                        .rect_filled(rect, Rounding::same(4 as f32), c.surface_2);
+                        .rect_filled(rect, CornerRadius::same(4), c.surface_2);
                 }
                 ui.painter().galley(
                     Pos2::new(
@@ -533,7 +532,7 @@ pub fn draw_primary_button(
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
     let fill = if enabled { c.accent } else { c.border_strong };
-    ui.painter().rect_filled(rect, Rounding::same(6 as f32), fill);
+    ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
     ui.painter().galley(
         Pos2::new(
             rect.center().x - galley.size().x * 0.5,
@@ -569,10 +568,9 @@ pub fn draw_ghost_button(
     };
     ui.painter().rect(
         rect,
-        Rounding::same(6 as f32),
+        CornerRadius::same(6),
         c.surface,
-        Stroke::new(1.0_f32, stroke_col),
-    );
+        Stroke::new(1.0_f32, stroke_col), egui::StrokeKind::Middle,);
     ui.painter().galley(
         Pos2::new(
             rect.center().x - galley.size().x * 0.5,
@@ -609,10 +607,9 @@ pub fn draw_mini_pill(
     };
     ui.painter().rect(
         rect,
-        Rounding::same(4 as f32),
+        CornerRadius::same(4),
         fill,
-        Stroke::new(1.0_f32, stroke_col),
-    );
+        Stroke::new(1.0_f32, stroke_col), egui::StrokeKind::Middle,);
     ui.painter().galley(
         Pos2::new(
             rect.center().x - galley.size().x * 0.5,
@@ -656,10 +653,9 @@ pub fn draw_keycap_button(
     };
     ui.painter().rect(
         rect,
-        Rounding::same(5 as f32),
+        CornerRadius::same(5),
         fill,
-        Stroke::new(1.0_f32, stroke_col),
-    );
+        Stroke::new(1.0_f32, stroke_col), egui::StrokeKind::Middle,);
     ui.painter().galley(
         Pos2::new(
             rect.center().x - galley.size().x * 0.5,

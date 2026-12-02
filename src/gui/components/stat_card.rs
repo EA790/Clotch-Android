@@ -1,6 +1,6 @@
 #![allow(dead_code, unused_imports)]
 use crate::stats::MatchStatsRecord;
-use eframe::egui::{self, Color32, FontId, Pos2, Rect, Rounding, Stroke, Vec2};
+use eframe::egui::{self, Color32, FontId, Pos2, Rect, CornerRadius, Stroke, Vec2};
 use crate::stats::MonthlyStatsSummary;
 use crate::gui::theme::ThemeColors;
 
@@ -28,18 +28,18 @@ pub fn draw_hit_silhouette_vector(
     );
 
     let torso = Rect::from_center_size(Pos2::new(center.x, center.y - 6.0), Vec2::new(26.0, 34.0));
-    p.rect_filled(torso, Rounding::same(5.0), body_col);
-    p.rect_stroke(torso, Rounding::same(5.0), Stroke::new(1.0_f32, Color32::from_rgb(148, 163, 184)));
+    p.rect_filled(torso, CornerRadius::same(5), body_col);
+    p.rect_stroke(torso, CornerRadius::same(5), Stroke::new(1.0_f32, Color32::from_rgb(148, 163, 184)), egui::StrokeKind::Middle,);
 
     let left_arm = Rect::from_min_size(Pos2::new(torso.min.x - 7.0, torso.min.y + 2.0), Vec2::new(5.5, 28.0));
     let right_arm = Rect::from_min_size(Pos2::new(torso.max.x + 1.5, torso.min.y + 2.0), Vec2::new(5.5, 28.0));
-    p.rect_filled(left_arm, Rounding::same(2.5), body_col);
-    p.rect_filled(right_arm, Rounding::same(2.5), body_col);
+    p.rect_filled(left_arm, CornerRadius::same(2), body_col);
+    p.rect_filled(right_arm, CornerRadius::same(2), body_col);
 
     let left_leg = Rect::from_min_size(Pos2::new(center.x - 11.0, torso.max.y + 3.0), Vec2::new(9.5, 32.0));
     let right_leg = Rect::from_min_size(Pos2::new(center.x + 1.5, torso.max.y + 3.0), Vec2::new(9.5, 32.0));
-    p.rect_filled(left_leg, Rounding::same(3.0), leg_col);
-    p.rect_filled(right_leg, Rounding::same(3.0), leg_col);
+    p.rect_filled(left_leg, CornerRadius::same(3), leg_col);
+    p.rect_filled(right_leg, CornerRadius::same(3), leg_col);
 }
 
 pub fn compute_tracker_rating(sum: &MonthlyStatsSummary) -> (u32, &'static str, Color32) {

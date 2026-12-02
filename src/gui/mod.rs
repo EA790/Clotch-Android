@@ -21,7 +21,7 @@ use crossbeam_channel::{unbounded, Receiver, Sender};
 use eframe::egui::{
     self, Align, Color32, ColorImage, CursorIcon, FontData, FontDefinitions,
     FontFamily, FontId, Id, Key, Layout, Margin, Modifiers, Pos2, Rect, RichText, ScrollArea,
-    Rounding, Sense, Stroke, TextureHandle, TextureOptions, UiBuilder, Vec2,
+    CornerRadius, Sense, Stroke, TextureHandle, TextureOptions, UiBuilder, Vec2,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
@@ -2759,7 +2759,7 @@ impl eframe::App for ClotchGuiApp {
                     egui::Frame::none()
                         .fill(c.bg)
                         .stroke(Stroke::new(1.0_f32, c.border))
-                        .inner_margin(Margin::symmetric(0.0, 0.0)),
+                        .inner_margin(Margin::symmetric(0, 0)),
                 )
                 .show(ctx, |ui| {
                     self.render_right_sidebar(ui, ctx, c);
@@ -2771,10 +2771,10 @@ impl eframe::App for ClotchGuiApp {
                 egui::Frame::none()
                     .fill(c.bg)
                     .inner_margin(Margin {
-                        left: 28.0,
-                        right: 28.0,
-                        top: 22.0,
-                        bottom: 18.0,
+                        left: 28,
+                        right: 28,
+                        top: 22,
+                        bottom: 18,
                     }),
             )
             .show(ctx, |ui| {
@@ -2785,8 +2785,8 @@ impl eframe::App for ClotchGuiApp {
                         egui::Frame::none()
                             .fill(c.surface)
                             .stroke(Stroke::new(1.0_f32, c.border_strong))
-                            .rounding(Rounding::same(6.0))
-                            .inner_margin(Margin::symmetric(12.0, 8.0))
+                            .rounding(CornerRadius::same(6))
+                            .inner_margin(Margin::symmetric(12, 8))
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     let msg = match upd.latest_version {
@@ -2840,8 +2840,8 @@ impl eframe::App for ClotchGuiApp {
                         egui::Frame::none()
                             .fill(c.surface)
                             .stroke(Stroke::new(1.0_f32, c.border_strong))
-                            .rounding(Rounding::same(6.0))
-                            .inner_margin(Margin::symmetric(14.0, 10.0))
+                            .rounding(CornerRadius::same(6))
+                            .inner_margin(Margin::symmetric(14, 10))
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 12.0;

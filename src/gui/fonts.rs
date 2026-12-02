@@ -387,7 +387,7 @@ fn install_legacy_eager_fonts(ctx: &egui::Context) {
             total_bytes = total_bytes.saturating_add(arc.len());
             let font_name = format!("sys_unicode_{idx}");
             defs.font_data
-                .insert(font_name.clone(), FontData::from_owned(arc.to_vec()));
+                .insert(font_name.clone(), std::sync::Arc::new(FontData::from_owned(arc.to_vec())));
             if let Some(prop) = defs.families.get_mut(&FontFamily::Proportional) {
                 if idx == 0 {
                     prop.insert(0, font_name.clone());
@@ -432,7 +432,7 @@ pub fn install_fonts(ctx: &egui::Context) {
             loaded_path = Some(path);
             let font_name = "clotch_primary".to_string();
             defs.font_data
-                .insert(font_name.clone(), FontData::from_owned(arc.to_vec()));
+                .insert(font_name.clone(), std::sync::Arc::new(FontData::from_owned(arc.to_vec())));
             if let Some(prop) = defs.families.get_mut(&FontFamily::Proportional) {
                 prop.insert(0, font_name.clone());
             }
@@ -525,7 +525,7 @@ pub fn ensure_glyphs_for_text(ctx: &egui::Context, text: &str) {
                 state
                     .defs
                     .font_data
-                    .insert(font_name.clone(), FontData::from_owned(arc.to_vec()));
+                    .insert(font_name.clone(), std::sync::Arc::new(FontData::from_owned(arc.to_vec())));
                 if let Some(prop) = state.defs.families.get_mut(&FontFamily::Proportional) {
                     prop.push(font_name.clone());
                 }

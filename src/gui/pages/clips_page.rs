@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crossbeam_channel::Sender;
 use eframe::egui::{
     self, Align, Color32, ColorImage, CursorIcon, FontId, Id, Key, Layout, Margin, Modifiers, Pos2, Rect,
-    RichText, Rounding, ScrollArea, Sense, Stroke, TextureOptions, UiBuilder, Vec2,
+    RichText, CornerRadius, ScrollArea, Sense, Stroke, TextureOptions, UiBuilder, Vec2,
 };
 
 use crate::audio::AudioInputDeviceInfo;
@@ -241,7 +241,7 @@ impl ClotchGuiApp {
                 c.accent
             };
             ui.painter()
-                .rect_filled(pill_rect, Rounding::same(2.0), pill_fill);
+                .rect_filled(pill_rect, CornerRadius::same(2), pill_fill);
             let status_label = if !self.status_text.is_empty()
                 && self.status_text != "Ready"
                 && !self.status_text.starts_with("Idle")
@@ -427,9 +427,8 @@ impl ClotchGuiApp {
         let (strip_rect, _) = ui.allocate_exact_size(Vec2::new(strip_w, strip_h), Sense::hover());
         ui.painter().rect_stroke(
             strip_rect,
-            Rounding::ZERO,
-            Stroke::new(1.0_f32, c.border),
-        );
+            CornerRadius::ZERO,
+            Stroke::new(1.0_f32, c.border), egui::StrokeKind::Middle,);
         let cell_w = strip_w / 5.0;
         for (i, (val_str, lbl_str)) in self.cached_kpis.iter().enumerate() {
             let cx0 = strip_rect.min.x + (i as f32) * cell_w;
@@ -700,7 +699,7 @@ impl ClotchGuiApp {
 
                                                 ui.painter().rect_filled(
                                                     thumb_rect,
-                                                    Rounding::ZERO,
+                                                    CornerRadius::ZERO,
                                                     c.stage_bg,
                                                 );
 
@@ -739,7 +738,7 @@ impl ClotchGuiApp {
                                                     );
                                                     ui.painter().rect_filled(
                                                         bar_rect,
-                                                        Rounding::ZERO,
+                                                        CornerRadius::ZERO,
                                                         Color32::from_rgba_unmultiplied(10, 10, 12, 232),
                                                     );
                                                     let play_r = Rect::from_min_size(
@@ -829,7 +828,7 @@ impl ClotchGuiApp {
                                                     );
                                                     ui.painter().rect_filled(
                                                         badge_rect,
-                                                        Rounding::same(2.0),
+                                                        CornerRadius::same(2),
                                                         Color32::from_rgba_unmultiplied(10, 10, 12, 215),
                                                     );
                                                     ui.painter().galley(
@@ -844,12 +843,11 @@ impl ClotchGuiApp {
 
                                                 ui.painter().rect_stroke(
                                                     thumb_rect,
-                                                    Rounding::ZERO,
+                                                    CornerRadius::ZERO,
                                                     Stroke::new(
                                                         1.0_f32,
                                                         if card_hovered { c.accent } else { c.border },
-                                                    ),
-                                                );
+                                                    ), egui::StrokeKind::Middle,);
 
                                                 if thumb_resp.clicked() && !action_bar_clicked {
                                                     open_Clip_details_id = Some(cid);
@@ -1085,7 +1083,7 @@ impl ClotchGuiApp {
         let search_w = 240.0f32.min(ui.available_width().max(130.0));
         let (rect, _) = ui.allocate_exact_size(Vec2::new(search_w, 28.0), Sense::hover());
         ui.painter()
-            .rect_filled(rect, Rounding::same(2.0), c.surface);
+            .rect_filled(rect, CornerRadius::same(2), c.surface);
         let mut child = ui.new_child(
             UiBuilder::new()
                 .max_rect(rect.shrink2(Vec2::new(10.0, 2.0)))
@@ -1116,8 +1114,7 @@ impl ClotchGuiApp {
         };
         ui.painter().rect_stroke(
             rect,
-            Rounding::same(2.0),
-            Stroke::new(1.0_f32, stroke_col),
-        );
+            CornerRadius::same(2),
+            Stroke::new(1.0_f32, stroke_col), egui::StrokeKind::Middle,);
     }
 }
