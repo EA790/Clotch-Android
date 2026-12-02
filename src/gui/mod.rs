@@ -2802,7 +2802,13 @@ impl eframe::App for ClotchGuiApp {
                     }),
             )
             .show(ctx, |ui| {
-                if self.view != ViewTab::Editor && !self.store_update_dismissed {
+                // The only update channel is the Microsoft Store, which does not
+                // exist on Android; the banner would offer an action that cannot
+                // work.
+                if cfg!(not(target_os = "android"))
+                    && self.view != ViewTab::Editor
+                    && !self.store_update_dismissed
+                {
                     if let Some(upd) = self.store_update.clone() {
                         let mut open_store = false;
                         let mut dismiss_banner = false;

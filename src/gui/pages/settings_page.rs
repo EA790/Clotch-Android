@@ -86,6 +86,8 @@ impl ClotchGuiApp {
                     let settings_w = layout_plan.content_width;
                         section_title(ui, "General", c, true);
 
+                        #[cfg(not(target_os = "android"))]
+                        {
                         let startup_on = self.bridge.launch_on_startup();
                         draw_setting_row(
                             ui,
@@ -161,6 +163,23 @@ impl ClotchGuiApp {
                                 }
                             },
                         );
+
+                        }
+                        #[cfg(target_os = "android")]
+                        {
+                        // Android has no desktop autostart and no Microsoft
+                        // Store, so this row is a plain version label instead of
+                        // an update control that could never work.
+                        draw_setting_row(
+                            ui,
+                            settings_w,
+                            "Version",
+                            Some(env!("CARGO_PKG_VERSION")),
+                            c,
+                            |_ui| {},
+                        );
+
+                        }
 
                         draw_setting_row(ui, settings_w, "Theme", None, c, |ui| {
                             let mut cur_app = match self.appearance {
