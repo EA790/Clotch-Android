@@ -12,6 +12,13 @@ autotests = false
 name = "heavi"
 path = "src/main.rs"
 
+# On Android the app is loaded as a shared library by NativeActivity, so the
+# same source is exposed as `libheavi.so`.
+[lib]
+name = "heavi"
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
 [dependencies]
 image = "0.25"
 tokio = { version = "1", features = ["full"] }

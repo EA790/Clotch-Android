@@ -60,6 +60,27 @@ pub fn with_activity<R>(f: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> R) -> Resu
     call(|env| f(env, activity.as_obj()))
 }
 
+/// Builds a global reference from a raw activity pointer.
+///
+/// The pointer comes from `AndroidApp::activity_as_ptr`, which is only valid on
+/// the main thread, so this runs at startup before the UI loop begins.
+pub fn global_from_raw(
+    vm: &JavaVM,
+    raw: jni::sys::jobject,
+) -> Result<Global<JObject<'static>>, String> {
+    if raw.is_null() {
+        return Err("activity pointer was null".to_string());
+    }
+    let mut slot: Option<Global<JObject<'static>>> = None;
+    vm.attach_current_thread::<_, _, jni::errors::Error>(|env| {
+        let obj = unsafe { JObject::from_raw(env, raw) };
+        slot = env.new_global_ref(obj).ok();
+        Ok(())
+    })
+    .map_err(|e| format!("attaching for activity ref failed: {e}"))?;
+    slot.ok_or_else(|| "could not create a global reference for the activity".to_string())
+}
+
 /// Turns a raw local `jobject` into a global reference that outlives the frame.
 pub fn global(env: &mut Env<'_>, obj: jobject) -> Result<Global<JObject<'static>>, String> {
     if obj.is_null() {
