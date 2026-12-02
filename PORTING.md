@@ -239,6 +239,57 @@ glow on Linux needs, per `egui_glow` docs, at minimum:
 Plus whatever the capture/audio chain selects: PipeWire, Pulse, X11, Vulkan
 loader, EGL.
 
+### Packaging and CI
+
+`build.yml` — one workflow, tag-triggered plus `workflow_dispatch`.
+
+**Linux, two architectures × four package formats:**
+
+| Artifact | Tool | amd64 | arm64 |
+|---|---|---|---|
+| `.deb` | `cargo-deb` 3.8 | yes | yes |
+| `.rpm` | `cargo-generate-rpm` 0.21 | yes | yes |
+| `.pkg.tar.zst` | `makepkg` + PKGBUILD | yes | yes |
+| `.AppImage` | `cargo-appimage` 2.4 | yes | yes |
+
+Runner: `ubuntu-22.04` and `ubuntu-22.04-arm` — both exist as hosted labels, so
+arm64 is native, not QEMU. Each arch builds **one** binary and packages it four
+ways, so the AppImage and the deb contain byte-identical code. Container pinned
+to Ubuntu 22.04 for both (glibc 2.35 floor).
+
+**Android:**
+
+- `cargo-ndk` 4.1, ABIs: `arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`.
+- `minSdkVersion 26` (Android 8.0), as requested; `android-activity` 0.6 needs
+  Rust 1.85 and supports well below API 26, so no conflict.
+- `targetSdkVersion` at the current Play requirement.
+- `bundleRelease` → **AAB** for Play; `assembleRelease` → **APK** for sideload.
+  Both from one build. Note: an AAB cannot be installed directly — that is why
+  both are produced.
+- Signing: `KEYSTORE_BASE64`, `KEY_ALIAS`, `KEY_PASSWORD`, `STORE_PASSWORD` from
+  repo secrets. Never in the workflow file.
+
+**macOS:** not built. Out of scope by request.
+
+### Form factors and aspect ratios
+
+Android: phones, tablets, foldables. Linux: 4:3, 16:9, 21:9 plus real
+fullscreen.
+
+- `clips_page.rs` already has a responsive grid (`avail_w >= 1120` → more
+  columns, `>= 480` → fewer). That pattern extends to the rest.
+- Sidebar `exact_width(176.0)` becomes a drawer/bottom bar under ~700px;
+  editor timeline scrolls instead of shrinking.
+- Min window `520×480` stays as the desktop floor; Android gets its own
+  safe-area insets.
+- 21:9 ultrawide and 4:3 both need the stats/timeline columns to flex, not
+  stretch — cap content width and centre.
+- **Foldable caveat:** true hinge/posture detection comes from
+  `androidx.window`, which is Java. With no Kotlin in the project we get resize
+  events and width breakpoints, but not the fold angle. Continuous-width
+  layout handles the common cases; exact hinge-awareness would require a
+  Java dependency, which conflicts with the 100%-Rust constraint.
+
 ### Windows removal inventory
 
 Delete outright (12,737 lines):
