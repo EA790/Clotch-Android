@@ -138,7 +138,85 @@ Crates confirmed on crates.io: `ocrs` 0.14 (`rten` feature, pure-Rust OCR),
 If the Accessibility Service toggle is off, show only the app name and how long
 it has been in the foreground. Degrade, never error.
 
-## Blocked on user decisions
+## Decided scope (user, 2026-12-02)
 
-- Linux capture backend priority: PipeWire vs X11.
-- Whether Windows must keep shipping from the same tree (recommended: yes).
+Windows support is **removed from this tree** — Windows is built from separate
+source. All backends auto-detect at runtime; no user-facing selection.
+
+### Linux capture chain (probe in this order)
+
+| Order | Backend | Detects by | Covers |
+|---|---|---|---|
+| 1 | PipeWire portal | `pipewire` socket + `XDG_SESSION_TYPE=wayland` | Wayland, Hyprland, GNOME, KDE |
+| 2 | X11 XShm | `DISPLAY` set, X server reachable | X11, and VNC sessions (Xvfb/TigerVNC expose an X display) |
+| 3 | VNC / RFB | `Xvfb`/`wayvnc`/`xvnc` in session, or `VNCDESKTOP` env | headless remote desktops |
+| 4 | none | fall through | emit `recorder.platform_unsupported`, stay usable |
+
+"Hyprland" (note spelling — it is Hyprland, not Hyperland) needs no separate
+backend: `xdg-desktop-portal-hyprland` exposes the same PipeWire screencast, and
+`wlr-screencopy` is the fallback. VNC is a *framebuffer transport*, not a local
+capture API — the useful reading is "capture the virtual X display when running
+inside a VNC session", which the X11 stage already handles. Acting as a VNC
+*server* is a separate feature, out of scope unless asked.
+
+### Linux audio chain
+
+| Order | Backend | Crate |
+|---|---|---|
+| 1 | PipeWire | `pipewire` 0.10 |
+| 2 | PulseAudio | `libpulse-binding` 2.30 |
+| 3 | ALSA | `cpal` 0.18 (also handles mic on all three) |
+
+System loopback: PipeWire and Pulse both expose monitor sources; ALSA alone does
+not, so on bare ALSA only the mic is available.
+
+### Renderers
+
+`eframe` 0.29 exposes both `glow` and `wgpu` features plus
+`android-game-activity` / `android-native-activity`. Reality check on the ask:
+
+- **GL 2 is not available as desktop GL 2.1.** egui needs a programmable
+  pipeline; there is no fixed-function path. What "GL 2" maps to is **GLES 2.0**,
+  which glow does support.
+- **GL 3** works (core profile / GLES 3.x).
+- **Vulkan 1.0–1.4**: current spec is 1.4 (`VK_API_VERSION_1_4`, headers
+  r369). egui's usage is 1.0-level, so any device reporting 1.0+ works; higher
+  versions change nothing. wgpu 22 is pinned by eframe 0.29.
+- **Android default**: eframe on Android uses **glow/GLES** by default; Vulkan
+  via wgpu is opt-in. So "use the OS default renderer" already resolves to
+  GLES — supporting Vulkan means shipping it as a selectable fallback, not a
+  default.
+
+Plan: try wgpu (Vulkan→GLES→GL3) first, fall back to glow (GLES3→GLES2), pick
+whichever initialises. One renderer choice, auto-fallback, no settings UI.
+
+### Windows removal inventory
+
+Delete outright (12,737 lines):
+
+- `src/audio/engine/win/` — 6 files, 4,186 lines (WASAPI, loopback, sessions)
+- `src/recorder/engine/capture/dxgi.rs` — 1,746
+- `src/recorder/engine/capture/h264_encoder.rs` — 2,686
+- `src/recorder/engine/capture/h264_decoder.rs` — 1,532
+- `src/recorder/engine/capture/window_context.rs` — 602
+- `src/recorder/engine/mf_runtime.rs` — 102
+- `src/recorder/engine/priority.rs` — 350
+- `src/editor/timeline/mf_source_reader.rs` — 1,883
+
+Then strip ~104 `cfg(windows)` blocks from shared files
+(`video_preview.rs`, `audio_preview.rs`, `tracker/event_bus.rs`,
+`recorder/engine/worker.rs`, `core/shell.rs`, `editor/export.rs`, `main.rs`),
+drop the `windows` crate and `winres` from `Cargo.toml`, and drop the `.ico` /
+`build.rs` resource block.
+
+**Good news on decode:** `openh264` is already used unconditionally in
+`editor/clip.rs`, `editor/export.rs`, `timeline/asset_workers.rs` and
+`video_preview.rs`. Media Foundation was only a Windows fast path. Deleting it
+leaves a working pure-Rust decode path — no replacement dependency needed.
+Encode is the real gap: MF/NVENC goes away, so encoding moves to `openh264`'s
+encoder or ffmpeg.
+
+## Remaining decision
+
+- Nothing blocking. Windows removal is the only destructive step and needs a
+  go-ahead before the first commit.
