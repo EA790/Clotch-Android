@@ -2751,30 +2751,54 @@ impl eframe::App for ClotchGuiApp {
         }
         let c = self.colors(ctx);
 
+        // Phones and small foldables have no room for a 176px rail beside the
+        // content, so navigation moves to a bar along the bottom instead. The
+        // wide layout is unchanged.
+        let narrow = ctx.screen_rect().width() < NARROW_BREAKPOINT;
         if self.view != ViewTab::Editor {
-            egui::SidePanel::left("clotch_left_sidebar")
-                .exact_width(176.0)
-                .resizable(false)
-                .frame(
-                    egui::Frame::none()
-                        .fill(c.bg)
-                        .stroke(Stroke::new(1.0_f32, c.border))
-                        .inner_margin(Margin::symmetric(0, 0)),
-                )
-                .show(ctx, |ui| {
-                    self.render_right_sidebar(ui, ctx, c);
-                });
+            if narrow {
+                egui::TopBottomPanel::bottom("clotch_bottom_nav")
+                    .exact_height(56.0)
+                    .frame(
+                        egui::Frame::none()
+                            .fill(c.bg)
+                            .stroke(Stroke::new(1.0_f32, c.border))
+                            .inner_margin(Margin::symmetric(0, 0)),
+                    )
+                    .show(ctx, |ui| {
+                        self.render_bottom_nav(ui, ctx, c);
+                    });
+            } else {
+                egui::SidePanel::left("clotch_left_sidebar")
+                    .exact_width(176.0)
+                    .resizable(false)
+                    .frame(
+                        egui::Frame::none()
+                            .fill(c.bg)
+                            .stroke(Stroke::new(1.0_f32, c.border))
+                            .inner_margin(Margin::symmetric(0, 0)),
+                    )
+                    .show(ctx, |ui| {
+                        self.render_right_sidebar(ui, ctx, c);
+                    });
+            }
         }
 
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::none()
                     .fill(c.bg)
-                    .inner_margin(Margin {
-                        left: 28,
-                        right: 28,
-                        top: 22,
-                        bottom: 18,
+                    .inner_margin(if narrow {
+                        // A phone has ~360dp of usable width; the desktop gutter
+                        // would eat a sixth of it.
+                        Margin::symmetric(14, 12)
+                    } else {
+                        Margin {
+                            left: 28,
+                            right: 28,
+                            top: 22,
+                            bottom: 18,
+                        }
                     }),
             )
             .show(ctx, |ui| {

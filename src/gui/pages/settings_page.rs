@@ -356,6 +356,11 @@ impl ClotchGuiApp {
                             },
                         );
 
+                        // Hotkeys are global OS-level shortcuts, which only the
+                        // desktop build can register. Android hides the section
+                        // entirely instead of showing keys that do nothing.
+                        #[cfg(not(target_os = "android"))]
+                        {
                         section_title(ui, "Hotkeys", c, false);
 
                         draw_setting_row(ui, settings_w, "Hotkeys", None, c, |ui| {
@@ -448,11 +453,17 @@ impl ClotchGuiApp {
                             });
                         }
 
+                        }
+
                         if let Some(ref kb_err) = self.keybind_error_msg {
                             ui.add_space(4.0);
                             ui.label(RichText::new(kb_err).size(12.0).color(c.danger));
                         }
 
+                        // Cheat-sheet for physical keyboard shortcuts; Android has
+                        // no keyboard to press them on.
+                        #[cfg(not(target_os = "android"))]
+                        {
                         section_title(ui, "App shortcuts", c, false);
                         for entry in crate::gui::APP_SHORTCUT_REGISTRY {
                             draw_setting_row(
@@ -471,6 +482,8 @@ impl ClotchGuiApp {
                                     );
                                 },
                             );
+                        }
+
                         }
 
                         section_title(ui, "Recording", c, false);

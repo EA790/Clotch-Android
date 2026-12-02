@@ -33,7 +33,7 @@
             android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density|navigation|keyboard"
             android:resizeableActivity="true"
-            android:screenOrientation="userLandscape">
+            android:screenOrientation="userPortrait">
 
             <meta-data android:name="android.app.lib_name" android:value="heavi" />
 

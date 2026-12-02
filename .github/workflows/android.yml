@@ -1,0 +1,104 @@
+name: Build Android APK
+
+# Builds an installable APK on GitHub's runners and attaches it to the run, so a
+# phone can install it without a local Rust or Android SDK setup.
+#
+# The APK is signed with a key generated on the runner, which means a build
+# cannot replace an earlier install (Android rejects an update signed by a
+# different key). For a build you intend to keep, add a keystore to repository
+# secrets; see the note at the bottom of this file.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  # Android platform the manifest targets; the runner image ships several.
+  ANDROID_API: 34
+  NDK_VERSION: 27.0.12077973
+
+jobs:
+  apk:
+    name: APK (${{ matrix.abi }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    strategy:
+      # One failing ABI should not hide the others' output.
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            target: aarch64-linux-android
+            env_abi: aarch64
+          - abi: armeabi-v7a
+            target: armv7-linux-androideabi
+            env_abi: armv7
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust target
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add ${{ matrix.target }}
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.abi }}
+          workspaces: ". -> target"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: >-
+            build-tools;34.0.0
+            platforms;android-${{ env.ANDROID_API }}
+            ndk;${{ env.NDK_VERSION }}
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Build APK
+        env:
+          ABI: ${{ matrix.abi }}
+        run: |
+          chmod +x scripts/build-apk.sh scripts/android-env.sh
+          # The script finds the SDK through ANDROID_HOME, which setup-android
+          # exports, and locates the NDK by version directory.
+          ./scripts/build-apk.sh --abi "$ABI" --release
+
+      - name: Verify signature
+        run: |
+          # Not on PATH reliably; use the copy setup-android installed.
+          APKSIGNER="$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
+          "$APKSIGNER" verify --min-sdk-version 26 \
+            "dist/clotch-${{ matrix.abi }}-release.apk"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: clotch-${{ matrix.abi }}
+          path: dist/clotch-${{ matrix.abi }}-release.apk
+          if-no-files-found: error
+
+# To sign with your own key instead of the throwaway one the script generates,
+# add these repository secrets and pass them to the build:
+#
+#   ANDROID_KEYSTORE_BASE64  base64 -w0 your.jks
+#   ANDROID_KEYSTORE_PASS    store password
+#   ANDROID_KEY_ALIAS        key alias
+#   ANDROID_KEY_PASS         key password
+#
+# then decode the keystore to a file and add
+#   --ks <file> --ks-pass pass:$ANDROID_KEYSTORE_PASS
+#   --ks-key-alias $ANDROID_KEY_ALIAS --key-pass pass:$ANDROID_KEY_PASS
+# to the apksigner call in scripts/build-apk.sh.

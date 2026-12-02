@@ -690,6 +690,13 @@ pub fn text_action_link(
     );
     resp
 }
+/// Below this width the window is treated as a phone: the side rail moves to a
+/// bottom bar and the content margin shrinks.
+///
+/// Values are egui points, not pixels (a 1080p phone is ~400pt wide), and the
+/// cutoff sits above a landscape phone (~800pt) so both orientations of a phone
+/// get the compact chrome while a small laptop window keeps the rail.
+pub const NARROW_BREAKPOINT: f32 = 900.0;
 pub const CONTENT_MAX_WIDTH: f32 = 880.0;
 pub const CONTENT_WIDE_MAX_WIDTH: f32 = 1320.0;
 pub const TWO_COLUMN_BREAKPOINT: f32 = 1180.0;

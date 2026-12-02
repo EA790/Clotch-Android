@@ -1203,7 +1203,7 @@ impl ClotchGuiApp {
             }
             if share_clip_clicked {
                 match self.bridge.copy_file_to_clipboard(&clip.file_path) {
-                    Ok(()) => self.show_toast("Clip copied, hit Ctrl+V in Discord", None),
+                    Ok(()) => self.show_toast(super::clips_page::copy_clip_toast(), None),
                     Err(e) => self.show_toast(format!("Couldn't copy clip ({e}). Try again or open the folder."), None),
                 }
             }

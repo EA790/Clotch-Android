@@ -1,4 +1,4 @@
-#[cfg(not(windows))]
+#[cfg(all(not(windows), not(target_os = "android")))]
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -14,7 +14,7 @@ use super::diag;
 use super::encoder;
 #[cfg(windows)]
 use super::governor::{reset_session_zerocopy_downgrades, LoadGovernor};
-#[cfg(not(windows))]
+#[cfg(all(not(windows), not(target_os = "android")))]
 use super::linux_support;
 use super::priority;
 #[cfg(windows)]
@@ -651,7 +651,7 @@ pub(crate) async fn wait_for_flush(
     .await;
 }
 
-#[cfg(not(windows))]
+#[cfg(all(not(windows), not(target_os = "android")))]
 pub(crate) fn spawn_capture_workers(
     _config: Arc<RwLock<RecorderConfig>>,
     _buffer: buffer::RingBuffer<buffer::CompressedPacket>,
@@ -714,6 +714,68 @@ pub(crate) fn spawn_capture_workers(
             }
         })
         .ok();
+    (v_thread, None)
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn spawn_capture_workers(
+    config: Arc<RwLock<RecorderConfig>>,
+    buffer: buffer::RingBuffer<buffer::CompressedPacket>,
+    codec_info: Arc<Mutex<Option<encoder::CodecContextInfo>>>,
+    sink: Option<EventSink>,
+    cancel: CancellationToken,
+    _game_name: Option<String>,
+    _target_pid: Option<u32>,
+    _shared_target_pid: Arc<AtomicUsize>,
+    _shared_audio_mode: Arc<AtomicUsize>,
+    _shared_audio_kbps: Arc<AtomicUsize>,
+    _shared_mic_muted: Arc<AtomicBool>,
+    _shared_separate_tracks: Arc<AtomicBool>,
+    _shared_mic_device: Arc<RwLock<Option<String>>>,
+    _shared_game_name: Arc<RwLock<Option<String>>>,
+    captured_hwnd: Arc<AtomicUsize>,
+    _reset_capture_signal: Arc<AtomicBool>,
+    shared_capture_paused: Arc<AtomicBool>,
+    shared_paused_qpc: Arc<AtomicI64>,
+    flush_signal: Arc<AtomicBool>,
+    flush_done: Arc<AtomicBool>,
+    video_thread_alive: Arc<AtomicBool>,
+) -> (
+    Option<std::thread::JoinHandle<()>>,
+    Option<std::thread::JoinHandle<()>>,
+) {
+    // The Android backend owns the whole pipeline: MediaProjection mirrors into
+    // a MediaCodec input surface, so capture and encode are one step and there
+    // is no separate audio thread yet.
+    video_thread_alive.store(true, Ordering::Release);
+    let args = crate::platform::android::capture::AndroidCaptureArgs {
+        config,
+        buffer,
+        codec_info,
+        sink,
+        cancel,
+        shared_capture_paused,
+        shared_paused_qpc,
+        captured_hwnd,
+        flush_signal,
+        flush_done,
+        video_thread_alive: video_thread_alive.clone(),
+    };
+
+    let v_thread = std::thread::Builder::new()
+        .name("clotch-video-android".into())
+        .spawn(move || {
+            struct AliveGuard(Arc<AtomicBool>);
+            impl Drop for AliveGuard {
+                fn drop(&mut self) {
+                    self.0.store(false, Ordering::Release);
+                }
+            }
+            let _alive_guard = AliveGuard(video_thread_alive);
+            crate::platform::android::capture::run_capture(args);
+        })
+        .ok();
+
     (v_thread, None)
 }
 

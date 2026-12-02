@@ -40,11 +40,69 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 
-SDK="${ANDROID_HOME:-$HOME/android-sdk}"
-NDK_VER="${NDK_VERSION:-27.0.12077973}"
-BT="$SDK/build-tools/34.0.0"
-PLATFORM="$SDK/platforms/android-34/android.jar"
+# The SDK lives somewhere different on every machine: this workspace keeps it in
+# ~/android-sdk, CI images export ANDROID_HOME, and the Android SDK convention
+# is ANDROID_SDK_ROOT. Accept whichever is set.
+if [ -n "${ANDROID_HOME:-}" ]; then
+  SDK="$ANDROID_HOME"
+elif [ -n "${ANDROID_SDK_ROOT:-}" ]; then
+  SDK="$ANDROID_SDK_ROOT"
+else
+  SDK="$HOME/android-sdk"
+fi
+
+# The NDK is a single directory; its version is part of the path, so pick the
+# newest installed one rather than pinning a version CI may not have.
+if [ -n "${NDK_HOME:-}" ] && [ -d "${NDK_HOME:-/nonexistent}" ]; then
+  NDK="$NDK_HOME"
+elif [ -n "${ANDROID_NDK_HOME:-}" ] && [ -d "${ANDROID_NDK_HOME:-/nonexistent}" ]; then
+  NDK="${ANDROID_NDK_HOME}"
+elif [ -d "$SDK/ndk" ]; then
+  NDK="$SDK/ndk/$(ls "$SDK/ndk" | sort -V | tail -1)"
+else
+  NDK="$SDK/ndk/${NDK_VERSION:-27.0.12077973}"
+fi
+NDK_VER="$(basename "$NDK")"
+
+# build-tools and platform are versioned directories too.
+if [ -d "$SDK/build-tools" ]; then
+  BT_DIR="$(ls "$SDK/build-tools" | sort -V | tail -1)"
+else
+  BT_DIR="34.0.0"
+fi
+BT="$SDK/build-tools/$BT_DIR"
+if [ -d "$SDK/platforms" ]; then
+  PLAT_DIR="$(ls "$SDK/platforms" | grep -E '^android-[0-9]+$' | sort -V | tail -1)"
+else
+  PLAT_DIR="android-34"
+fi
+PLATFORM="$SDK/platforms/$PLAT_DIR/android.jar"
 MIN_SDK=26
+
+# cc-rs looks for `aarch64-linux-android-clang`, but the NDK only ships
+# `aarch64-linux-android26-clang` (the API level is in the name). These shims
+# bridge the two names and are generated per machine, so nothing has to be
+# committed for a specific NDK path.
+WRAP="$HOME/.cargo/ndk-wrappers"
+mkdir -p "$WRAP"
+NDK_BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+make_shim() {
+  name="$1"; target="$2"
+  printf '#!/bin/sh\nexec "%s/%s" "$@"\n' "$NDK_BIN" "$target" > "$WRAP/$name"
+  chmod +x "$WRAP/$name"
+}
+make_shim aarch64-linux-android-clang        "aarch64-linux-android$MIN_SDK-clang"
+make_shim aarch64-linux-android-clang++      "aarch64-linux-android$MIN_SDK-clang++"
+make_shim aarch64-linux-android-ar           llvm-ar
+make_shim armv7a-linux-androideabi-clang     "armv7a-linux-androideabi$MIN_SDK-clang"
+make_shim armv7a-linux-androideabi-clang++   "armv7a-linux-androideabi$MIN_SDK-clang++"
+make_shim armv7a-linux-androideabi-ar        llvm-ar
+make_shim i686-linux-android-clang           "i686-linux-android$MIN_SDK-clang"
+make_shim i686-linux-android-clang++         "i686-linux-android$MIN_SDK-clang++"
+make_shim i686-linux-android-ar              llvm-ar
+make_shim x86_64-linux-android-clang         "x86_64-linux-android$MIN_SDK-clang"
+make_shim x86_64-linux-android-clang++       "x86_64-linux-android$MIN_SDK-clang++"
+make_shim x86_64-linux-android-ar            llvm-ar
 
 case "$ABI" in
   arm64-v8a)   TRIPLE=aarch64-linux-android;   ENV_ABI=aarch64 ;;
@@ -116,7 +174,7 @@ cp "$SO" dist/stage/lib/"$ABI"/libheavi.so
 # shared C++ runtime, so the APK must ship it too. Without this the library
 # fails to dlopen with "libc++_shared.so not found" and the activity dies in
 # onCreate.
-NDK_LIB="$SDK/ndk/$NDK_VER/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib"
+NDK_LIB="$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib"
 CXX_SRC="$NDK_LIB/$TRIPLE/libc++_shared.so"
 if [ ! -f "$CXX_SRC" ]; then
   # The 32-bit triples use their ABI name, not the Rust triple.

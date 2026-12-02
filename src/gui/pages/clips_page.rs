@@ -93,7 +93,111 @@ pub(crate) fn format_card_subtitle(clip: &ClipItem) -> String {
     }
 }
 
+/// Guidance shown after a clip is copied to the clipboard.
+///
+/// The desktop build pastes into another app with Ctrl+V; a phone has no
+/// keyboard, so the wording has to name the share sheet instead.
+pub(crate) fn copy_clip_toast() -> &'static str {
+    #[cfg(not(target_os = "android"))]
+    {
+        "Clip copied, hit Ctrl+V in Discord"
+    }
+    #[cfg(target_os = "android")]
+    {
+        "Clip copied - paste it into Discord or your gallery"
+    }
+}
+
 impl ClotchGuiApp {
+    /// Navigation for phone-sized windows.
+    ///
+    /// The desktop rail carries filters, game list and app tabs in one column.
+    /// On a phone that column would take half the screen, so only the five
+    /// destinations a user needs constantly move here and the game list becomes
+    /// a chip strip inside the clips view.
+    pub(crate) fn render_bottom_nav(&mut self, ui: &mut egui::Ui, _ctx: &egui::Context, c: ThemeColors) {
+        let (highlights_count, replays_count, _fav_count) = self.cached_sidebar_counts;
+        let items: [(&str, &str, Option<usize>, bool); 5] = [
+            (
+                "All clips",
+                "All",
+                Some(self.clips.len()),
+                self.view == ViewTab::Clips && self.filter == "All",
+            ),
+            (
+                "Highlights",
+                "Highlights",
+                Some(highlights_count),
+                self.view == ViewTab::Clips && self.filter == "Highlights",
+            ),
+            (
+                "Replays",
+                "Replays",
+                Some(replays_count),
+                self.view == ViewTab::Clips && self.filter == "Replays",
+            ),
+            ("Stats", "__STATS__", None, self.view == ViewTab::Stats),
+            (
+                "Settings",
+                "__SETTINGS__",
+                None,
+                self.view == ViewTab::Settings,
+            ),
+        ];
+
+        ui.horizontal(|ui| {
+            let cell_w = (ui.available_width() / items.len() as f32).floor();
+            for (label, target, badge, active) in items {
+                let (rect, resp) = ui.allocate_exact_size(
+                    Vec2::new(cell_w, ui.available_height()),
+                    Sense::click(),
+                );
+                if active {
+                    // A 2px rule on top matches the rail's accent-soft selected
+                    // state without adding a new colour.
+                    ui.painter().rect_filled(
+                        Rect::from_min_max(rect.min, Pos2::new(rect.max.x, rect.min.y + 2.0)),
+                        CornerRadius::ZERO,
+                        c.accent,
+                    );
+                }
+                if resp.clicked() {
+                    if self.recording_keybind_slot.is_some() {
+                        self.recording_keybind_slot = None;
+                        self.bridge.set_hotkeys_paused(false);
+                    }
+                    match target {
+                        "__STATS__" => self.navigate_to(ViewTab::Stats),
+                        "__SETTINGS__" => self.navigate_to(ViewTab::Settings),
+                        f_val => {
+                            self.navigate_to(ViewTab::Clips);
+                            self.filter = f_val.to_string();
+                            self.filters_dirty = true;
+                        }
+                    }
+                }
+                let text_col = if active { c.text } else { c.text_2 };
+                let label_y = rect.center().y - if badge.is_some() { 5.0 } else { 0.0 };
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    label,
+                    FontId::proportional(12.0),
+                    text_col,
+                );
+                if let Some(cnt) = badge {
+                    ui.painter().text(
+                        Pos2::new(rect.center().x, label_y + 14.0),
+                        egui::Align2::CENTER_CENTER,
+                        cnt.to_string(),
+                        FontId::proportional(10.5),
+                        c.text_3,
+                    );
+                }
+            }
+        });
+    }
+
     pub(crate) fn render_right_sidebar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, c: ThemeColors) {
         self.rebuild_filters_and_games_if_needed();
 
@@ -383,31 +487,58 @@ impl ClotchGuiApp {
         let mut open_clips_folder = false;
         let mut trigger_rescan = false;
 
-        ui.horizontal(|ui| {
+        // Title, search and actions share one row on desktop. A phone cannot fit
+        // all three, so the title stays on top and the controls drop below it.
+        let narrow_header = ui.available_width() < NARROW_BREAKPOINT;
+        let scan_label = if self.scan_in_progress {
+            "Scanning..."
+        } else {
+            "Refresh"
+        };
+        if narrow_header {
             ui.label(
                 RichText::new(self.cached_header_title.as_str())
-                    .size(20.0)
+                    .size(19.0)
                     .color(c.text),
             );
-
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 16.0;
-                let scan_label = if self.scan_in_progress {
-                    "Scanning..."
-                } else {
-                    "Refresh"
-                };
-                if text_action_link(ui, scan_label, c.text_2, c.text).clicked()
-                    && !self.scan_in_progress
-                {
-                    trigger_rescan = true;
-                }
-                if text_action_link(ui, "Open folder", c.text_2, c.text).clicked() {
-                    open_clips_folder = true;
-                }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 12.0;
                 self.render_search_box(ui, c);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    if text_action_link(ui, scan_label, c.text_2, c.text).clicked()
+                        && !self.scan_in_progress
+                    {
+                        trigger_rescan = true;
+                    }
+                    if text_action_link(ui, "Open folder", c.text_2, c.text).clicked() {
+                        open_clips_folder = true;
+                    }
+                });
             });
-        });
+        } else {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(self.cached_header_title.as_str())
+                        .size(20.0)
+                        .color(c.text),
+                );
+
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 16.0;
+                    if text_action_link(ui, scan_label, c.text_2, c.text).clicked()
+                        && !self.scan_in_progress
+                    {
+                        trigger_rescan = true;
+                    }
+                    if text_action_link(ui, "Open folder", c.text_2, c.text).clicked() {
+                        open_clips_folder = true;
+                    }
+                    self.render_search_box(ui, c);
+                });
+            });
+        }
 
         if open_clips_folder {
             let active_game_filter = match self.filter.as_str() {
@@ -422,35 +553,53 @@ impl ClotchGuiApp {
 
         ui.add_space(16.0);
 
-        let strip_w = ui.available_width().max(320.0);
-        let strip_h = 74.0;
+        // The five summary numbers sit in one row on desktop. On a phone each
+        // cell would be about 60px wide, too narrow for "12h 04m", so they wrap
+        // into a grid instead: 3 across on a phone, all 5 on anything wider.
+        let strip_w = ui.available_width().max(200.0);
+        let per_row = if strip_w < 520.0 { 3 } else { 5 };
+        let rows = (self.cached_kpis.len() + per_row - 1) / per_row;
+        let cell_h = 58.0;
+        let strip_h = cell_h * rows as f32;
         let (strip_rect, _) = ui.allocate_exact_size(Vec2::new(strip_w, strip_h), Sense::hover());
         ui.painter().rect_stroke(
             strip_rect,
             CornerRadius::ZERO,
             Stroke::new(1.0_f32, c.border), egui::StrokeKind::Middle,);
-        let cell_w = strip_w / 5.0;
+        let cell_w = strip_w / per_row as f32;
         for (i, (val_str, lbl_str)) in self.cached_kpis.iter().enumerate() {
-            let cx0 = strip_rect.min.x + (i as f32) * cell_w;
-            if i > 0 {
-                ui.painter().vline(
-                    cx0,
-                    strip_rect.y_range(),
+            let col = i % per_row;
+            let row = i / per_row;
+            let cell = Rect::from_min_size(
+                Pos2::new(
+                    strip_rect.min.x + (col as f32) * cell_w,
+                    strip_rect.min.y + (row as f32) * cell_h,
+                ),
+                Vec2::new(cell_w, cell_h),
+            );
+            if col > 0 {
+                ui.painter().vline(cell.min.x, cell.y_range(), Stroke::new(1.0_f32, c.border));
+            }
+            if row > 0 {
+                ui.painter().hline(
+                    strip_rect.x_range(),
+                    cell.min.y,
                     Stroke::new(1.0_f32, c.border),
                 );
             }
+            let pad = if strip_w < 520.0 { 10.0 } else { 16.0 };
             ui.painter().text(
-                Pos2::new(cx0 + 16.0, strip_rect.min.y + 24.0),
+                Pos2::new(cell.min.x + pad, cell.min.y + 21.0),
                 egui::Align2::LEFT_CENTER,
                 val_str.as_str(),
-                FontId::proportional(22.0),
+                FontId::proportional(if strip_w < 520.0 { 17.0 } else { 22.0 }),
                 c.text,
             );
             ui.painter().text(
-                Pos2::new(cx0 + 16.0, strip_rect.min.y + 52.0),
+                Pos2::new(cell.min.x + pad, cell.min.y + 42.0),
                 egui::Align2::LEFT_CENTER,
                 lbl_str.as_str(),
-                FontId::proportional(11.5),
+                FontId::proportional(11.0),
                 c.text_3,
             );
         }
@@ -458,13 +607,22 @@ impl ClotchGuiApp {
         ui.add_space(20.0);
 
         if self.clips.is_empty() {
-            let replay_key = self.bridge.recorder_config().keybinds.replay_clip.label;
+            // Desktop saves clips with a global hotkey; Android has no such key,
+            // so pointing at one would be advice the user cannot follow.
+            #[cfg(not(target_os = "android"))]
+            let empty_msg = format!(
+                "No clips in {} yet. Hit {} in game to save one",
+                self.active_clips_dir_label,
+                self.bridge.recorder_config().keybinds.replay_clip.label
+            );
+            #[cfg(target_os = "android")]
+            let empty_msg = format!(
+                "No clips in {} yet. Tap Save replay while a game is open.",
+                self.active_clips_dir_label
+            );
             ui.add_space(36.0);
             ui.label(
-                RichText::new(format!(
-                    "No clips in {} yet. Hit {replay_key} in game to save one",
-                    self.active_clips_dir_label
-                ))
+                RichText::new(empty_msg)
                 .size(13.5)
                 .color(c.text_3),
             );
@@ -1043,7 +1201,7 @@ impl ClotchGuiApp {
         if let Some(cid) = copy_clip_id {
             if let Some(clip) = self.clips.iter().find(|c| c.id == cid) {
                 match self.bridge.copy_file_to_clipboard(&clip.file_path) {
-                    Ok(()) => self.show_toast("Clip copied, hit Ctrl+V in Discord", None),
+                    Ok(()) => self.show_toast(copy_clip_toast(), None),
                     Err(e) => self.show_toast(format!("Couldn't copy clip ({e}). Try again or open the folder."), None),
                 }
             }
