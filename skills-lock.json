@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "skills": {
+    "build-appimage-ci": {
+      "source": "AppImageCommunity/AppImagePackaging",
+      "commit": "7fc9f991b521926beb90fb8cc7af4a87082fa5fb",
+      "sourceType": "github",
+      "skillPath": "skills/build-appimage-ci/SKILL.md",
+      "computedHash": "81b16c63ce188a7ba9fdfdcfe95ba83e820854fde85e9fdbcf706f4c9b3ed896"
+    },
+    "egui": {
+      "source": "gregorycarnegie/egui-agent-skills",
+      "commit": "82b329557a2921dd9c9455de1a87e76aea75abed",
+      "sourceType": "github",
+      "skillPath": "skills/egui/SKILL.md",
+      "computedHash": "679a092066b3ebff603f5b6d271f91ec5b5337d16749ba8106683f35bed34a1e"
+    },
+    "egui-ui-design": {
+      "source": "gregorycarnegie/egui-agent-skills",
+      "commit": "82b329557a2921dd9c9455de1a87e76aea75abed",
+      "sourceType": "github",
+      "skillPath": "skills/egui-ui-design/SKILL.md",
+      "computedHash": "df6103ed978af044bf73ffb1eaeb5801693bcb1a360839cd3266e996c1af9a92"
+    }
+  }
+}
