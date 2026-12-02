@@ -170,19 +170,43 @@ inside a VNC session", which the X11 stage already handles. Acting as a VNC
 System loopback: PipeWire and Pulse both expose monitor sources; ALSA alone does
 not, so on bare ALSA only the mic is available.
 
-### Renderers
+### Renderers — OpenGL 2.4 (Linux) / GLES 2.3 (Android)
 
-`eframe` 0.29 exposes both `glow` and `wgpu` features plus
-`android-game-activity` / `android-native-activity`.
+Correction to an earlier note: egui's GL backend **does** go below GL 3.
+`egui_glow/src/shader_version.rs` emits exactly four profiles —
+`#version 120`, `#version 140`, `#version 100` (ES), `#version 300 es` — and
+`vao.rs` emulates vertex arrays when the context lacks them
+(`ARB_vertex_array_object` on GL 2, `OES_vertex_array_object` on GLES 2).
+So the real support matrix is:
 
-- Desktop Linux and Android both default to **glow/GLES**; wgpu (Vulkan) is
-  opt-in. Plan: try wgpu, fall back to glow, whichever initialises. Auto only,
-  no settings UI.
-- **Vulkan 1.0–1.4** is one code path: current spec is 1.4
-  (`VK_API_VERSION_1_4`, headers r369), and egui's Vulkan usage is 1.0-level, so
-  any device reporting ≥1.0 works. wgpu 22 is pinned by eframe 0.29.
-- egui needs a programmable pipeline. There is no fixed-function GL 2.1 path, so
-  the real floor is **GLES 2.0** on mobile and GL 3.x / GLES 3.x on desktop.
+| Requested | Support | Notes |
+|---|---|---|
+| OpenGL 2.0 / 2.1 | **Yes** | `#version 120` path, emulated VAOs. Technically works. |
+| OpenGL 3.0 / 3.1 | **Yes** | `#version 140`; deprecated/removed symbols handled by glow. |
+| OpenGL 3.2+ core | **Yes** | Most common target, VAOs native. |
+| OpenGL 4.0 – 4.6 | **Yes** | Shader stays `#version 140`; a 4.x context just runs it. No 4.x-specific features used, which is what makes it safe. |
+| GLES 2.0 | **Yes** | `#version 100`, `OES_vertex_array_object` emulation. |
+| GLES 3.0 / 3.1 / 3.2 | **Yes** | `#version 300 es`. |
+
+Practical reading: everything you asked for is supported. The labelled tiers
+collapse into **two shader paths** (`120`/`140` desktop, `100`/`300 es` mobile),
+chosen at runtime from `GL_SHADING_LANGUAGE_VERSION`. We do not need to write
+per-version renderer code, and we should not — pinning a GL 2.1 context on a
+machine that supports 4.6 would lose performance for nothing.
+
+Recommended request order (glutin, auto, no UI):
+1. GL 3.3 core (what nearly every driver gives happily)
+2. GL 2.1 compatibility (old Intel/Mesa, VMs, some remote desktops)
+3. GLES 3.0, then GLES 2.0 native (embedded, RK3399-class boards)
+
+On Android, eframe already ships `android-game-activity` / `android-native-activity`
+and requests GLES via glutin with a GLES fallback, matching the "use the OS
+default" requirement.
+
+One caveat worth stating: GL 2.1 contexts are **compatibility-profile** and the
+position attribute relies on the driver's default `0` binding
+(`V(x) = vec3(x)` in the shared shader). It works, but 2.1 is the least-tested
+path upstream — worth pinning a smoke test rather than trusting it silently.
 
 ### glibc 2 and glibc 3 (Linux)
 
