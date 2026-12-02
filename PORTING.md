@@ -173,22 +173,47 @@ not, so on bare ALSA only the mic is available.
 ### Renderers
 
 `eframe` 0.29 exposes both `glow` and `wgpu` features plus
-`android-game-activity` / `android-native-activity`. Reality check on the ask:
+`android-game-activity` / `android-native-activity`.
 
-- **GL 2 is not available as desktop GL 2.1.** egui needs a programmable
-  pipeline; there is no fixed-function path. What "GL 2" maps to is **GLES 2.0**,
-  which glow does support.
-- **GL 3** works (core profile / GLES 3.x).
-- **Vulkan 1.0–1.4**: current spec is 1.4 (`VK_API_VERSION_1_4`, headers
-  r369). egui's usage is 1.0-level, so any device reporting 1.0+ works; higher
-  versions change nothing. wgpu 22 is pinned by eframe 0.29.
-- **Android default**: eframe on Android uses **glow/GLES** by default; Vulkan
-  via wgpu is opt-in. So "use the OS default renderer" already resolves to
-  GLES — supporting Vulkan means shipping it as a selectable fallback, not a
-  default.
+- Desktop Linux and Android both default to **glow/GLES**; wgpu (Vulkan) is
+  opt-in. Plan: try wgpu, fall back to glow, whichever initialises. Auto only,
+  no settings UI.
+- **Vulkan 1.0–1.4** is one code path: current spec is 1.4
+  (`VK_API_VERSION_1_4`, headers r369), and egui's Vulkan usage is 1.0-level, so
+  any device reporting ≥1.0 works. wgpu 22 is pinned by eframe 0.29.
+- egui needs a programmable pipeline. There is no fixed-function GL 2.1 path, so
+  the real floor is **GLES 2.0** on mobile and GL 3.x / GLES 3.x on desktop.
+
+### glibc 2 and glibc 3 (Linux)
+
+`gl 2` / `gl 3` here means **glibc** versions, not OpenGL. Confirmed state:
+
+- Latest glibc is **2.44**. **glibc 3 does not exist yet** — nothing to build
+  against, only forward compatibility to preserve.
+- The trap: a binary built on glibc 2.44 requires 2.44 symbol versions and will
+  refuse to start on older distros (`GLIBC_2.3x not found`). Building *newer*
+  never helps; the fix is building *older*.
+- Strategy: pin the CI container to the oldest glibc still worth supporting
+  (Ubuntu 22.04 = glibc 2.35 is the pragmatic floor for deb/rpm/AppImage on
+  current Debian/Fedora/Arch). One container, one binary, produced once and
+  packaged four ways. Never build packages on the host distro.
+- glibc 3 readiness: no static linking against glibc internals, no versioned
+  symbol tricks, keep the FFI surface to stable APIs (X11, libpulse, PipeWire).
+  A glibc 3 bump would then be a rebuild, not a port.
+- Alternative considered: **musl static**. Rejected as the default because GPU
+  drivers and Vulkan ICDs are `dlopen`ed at runtime and musl static builds break
+  that path; it would also fight PipeWire/Pulse. Keep musl as a future option
+  for a headless CLI, not the GUI.
 
 Plan: try wgpu (Vulkan→GLES→GL3) first, fall back to glow (GLES3→GLES2), pick
 whichever initialises. One renderer choice, auto-fallback, no settings UI.
+
+### Linux system dependencies
+
+glow on Linux needs, per `egui_glow` docs, at minimum:
+`libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev`.
+Plus whatever the capture/audio chain selects: PipeWire, Pulse, X11, Vulkan
+loader, EGL.
 
 ### Windows removal inventory
 
