@@ -1,0 +1,16 @@
+/target
+/OnlyTans
+*.exe
+*.pdb
+*.msix
+*.msixbundle
+clotch_debug.log
+*.bak
+*.tmp
+.DS_Store
+Thumbs.db
+
+# local runtime config / freecode scaffolding
+clotch_config.toml
+.freecode-source-ready
+AGENTS.md

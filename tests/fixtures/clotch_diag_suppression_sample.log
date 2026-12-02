@@ -1,0 +1,76 @@
+[1795628100471] [BUFFER_RETENTION_CLAMP] requested_max_clip_ms=120000 clamped_max_clip_ms=97080 supported_ms=116080 budget_bytes=268435456 bitrate_bps=18500000
+[1795628101036] [ENCODER_INIT] gpu='NVIDIA GeForce RTX 2060' vendor_id=0x10de driver='32.0.16.1714' backend=NvencD3d11 path=ZERO_COPY_DXGI_SURFACE res=1920x1080 fps=120 bitrate_bps=18500000
+[1795628123493] [EVT_SUPPRESS] game=- kind=video.frame source=mft_encoder reason=mft_stall phase=IDLE fps=120 pts_ms=1795628123477
+[1795628140018] [EVT_SUPPRESS] game=- kind=video.frame source=mft_encoder reason=mft_stall phase=IDLE fps=120 pts_ms=1795628140003
+[1795628179049] [EVT_SUPPRESS] game=- kind=video.frame source=mft_encoder reason=mft_stall phase=IDLE fps=120 pts_ms=1795628179036
+[1795628246179] [EVT_SUPPRESS] game=- kind=video.frame source=mft_encoder reason=mft_stall phase=IDLE fps=120 pts_ms=1795628246166
+[1795628271767] [EVT_SUPPRESS] game=- kind=video.frame source=mft_encoder reason=mft_stall phase=IDLE fps=120 pts_ms=1795628271755
+[1795629650965] [EVT_SUPPRESS] game=valorant kind=combat.log_line source=log reason=died_in_round phase=IDLE mode=
+[1795629650965] [EVT_SUPPRESS] game=valorant kind=combat.log_line source=log reason=died_in_round phase=IDLE mode=
+[1795629651154] [EVT_SUPPRESS] game=x kind=kill source=vision reason=dedup phase=IDLE dedup_key=x:kill:k1
+[1795629652121] [BUFFER_RETENTION_CLAMP] requested_max_clip_ms=60000 clamped_max_clip_ms=5000 supported_ms=8388 budget_bytes=20971520 bitrate_bps=20000000
+[1795629653748] [EVT_SUPPRESS] game=valorant kind=player.kill source=valorant_hud reason=hud_suppressed phase=IDLE detail=hud_pixel_disabled
+[1795629653749] [EVT_SUPPRESS] game=cs2 kind=bomb.defused source=gsi reason=window_locked phase=IDLE open_window_id=18 split_new_window=true
+[1795629654152] [EVT_SUPPRESS] game=valorant kind=player.kill source=log reason=non_local_attribution phase=IDLE by_local=none
+[1795629654152] [EVT_SUPPRESS] game=valorant kind=player.kill source=log reason=non_local_attribution phase=IDLE by_local=none
+[1795629654152] [EVT_SUPPRESS] game=valorant kind=player.kill source=log reason=non_local_attribution phase=IDLE by_local=false
+[1795629654152] [EVT_SUPPRESS] game=valorant kind=player.kill source=log reason=non_local_attribution phase=IDLE by_local=false
+[1795629654152] [EVT_SUPPRESS] game=valorant kind=player.kill source=log reason=non_local_attribution phase=IDLE by_local=none
+[1795629654153] [EVT_SUPPRESS] game=valorant kind=player.ace source=log reason=ace_below_threshold phase=IDLE count=Some(3) req=5
+[1795629654153] [EVT_SUPPRESS] game=battlefield kind=player.ace source=log reason=ace_disallowed_for_game phase=IDLE
+[1795629654154] [EVT_SUPPRESS] game=valorant kind=player.kill source=valorant_hud reason=hud_ocr_rejected phase=IDLE hud_ocr
+[1795629655128] [EVT_SUPPRESS] game=cs2 kind=player.kill source=synthetic_test reason=window_locked phase=IDLE open_window_id=134 split_new_window=true
+[1795629699533] [BUFFER_RETENTION_CLAMP] requested_max_clip_ms=120000 clamped_max_clip_ms=97080 supported_ms=116080 budget_bytes=268435456 bitrate_bps=18500000
+[1795629765044] [BUFFER_RETENTION_CLAMP] requested_max_clip_ms=120000 clamped_max_clip_ms=97080 supported_ms=116080 budget_bytes=268435456 bitrate_bps=18500000
+[1795629944283] [BUFFER_RETENTION_CLAMP] requested_max_clip_ms=120000 clamped_max_clip_ms=97080 supported_ms=116080 budget_bytes=268435456 bitrate_bps=18500000
+[1795629971521] [BUFFER_RETENTION_CLAMP] requested_max_clip_ms=120000 clamped_max_clip_ms=97080 supported_ms=116080 budget_bytes=268435456 bitrate_bps=18500000
+[1795630011285] [BUFFER_RETENTION_CLAMP] requested_max_clip_ms=120000 clamped_max_clip_ms=97080 supported_ms=116080 budget_bytes=268435456 bitrate_bps=18500000
+[1795630070922] [BUFFER_RETENTION_CLAMP] requested_max_clip_ms=120000 clamped_max_clip_ms=97080 supported_ms=116080 budget_bytes=268435456 bitrate_bps=18500000
+[1795630102400] [BUFFER_RETENTION_CLAMP] requested_max_clip_ms=120000 clamped_max_clip_ms=97080 supported_ms=116080 budget_bytes=268435456 bitrate_bps=18500000
+[1795630149902] [BUFFER_RETENTION_CLAMP] requested_max_clip_ms=120000 clamped_max_clip_ms=97080 supported_ms=116080 budget_bytes=268435456 bitrate_bps=18500000
+[1795630330557] [BUFFER_RETENTION_CLAMP] requested_max_clip_ms=120000 clamped_max_clip_ms=97080 supported_ms=116080 budget_bytes=268435456 bitrate_bps=18500000
+[1795630370972] [BUFFER_RETENTION_CLAMP] requested_max_clip_ms=120000 clamped_max_clip_ms=97080 supported_ms=116080 budget_bytes=268435456 bitrate_bps=18500000
+[1795630527996] [BUFFER_RETENTION_CLAMP] requested_max_clip_ms=120000 clamped_max_clip_ms=97080 supported_ms=116080 budget_bytes=268435456 bitrate_bps=18500000
+[1795631170826] [BUFFER_RETENTION_CLAMP] requested_max_clip_ms=120000 clamped_max_clip_ms=97080 supported_ms=116080 budget_bytes=268435456 bitrate_bps=18500000
+[1795631171345] [ENCODER_INIT] gpu='NVIDIA GeForce RTX 2060' vendor_id=0x10de driver='32.0.16.1714' backend=NvencD3d11 path=ZERO_COPY_DXGI_SURFACE res=1920x1080 fps=120 bitrate_bps=18500000
+[1795631228899] [ENCODER_INIT] gpu='NVIDIA GeForce RTX 2060' vendor_id=0x10de driver='32.0.16.1714' backend=NvencD3d11 path=ZERO_COPY_DXGI_SURFACE res=1920x1080 fps=120 bitrate_bps=18500000
+[1795636739530] [ENCODER_INIT] gpu='NVIDIA GeForce RTX 2060' vendor_id=0x10de driver='32.0.16.1714' backend=NvencD3d11 path=ZERO_COPY_DXGI_SURFACE res=1920x1080 fps=120 bitrate_bps=18500000
+[1795636758309] [ENCODER_INIT] gpu='NVIDIA GeForce RTX 2060' vendor_id=0x10de driver='32.0.16.1714' backend=NvencD3d11 path=ZERO_COPY_DXGI_SURFACE res=1920x1080 fps=120 bitrate_bps=18500000
+[1795636776337] [ENCODER_INIT] gpu='NVIDIA GeForce RTX 2060' vendor_id=0x10de driver='32.0.16.1714' backend=NvencD3d11 path=ZERO_COPY_DXGI_SURFACE res=1920x1080 fps=120 bitrate_bps=18500000
+[1795636778864] [ENCODER_INIT] gpu='NVIDIA GeForce RTX 2060' vendor_id=0x10de driver='32.0.16.1714' backend=NvencD3d11 path=ZERO_COPY_DXGI_SURFACE res=1920x1080 fps=120 bitrate_bps=18500000
+[1795646790838] [EVT_SUPPRESS] game=valorant kind=combat.log_line source=log reason=combat_noise_filter phase=LIVE non_local_actor=false
+[1795646790838] [EVT_SUPPRESS] game=valorant kind=combat.log_line source=log reason=combat_noise_filter phase=LIVE non_local_actor=false
+[1795646796840] [EVT_SUPPRESS] game=valorant kind=combat.log_line source=log reason=combat_noise_filter phase=LIVE non_local_actor=false
+[1795646796840] [EVT_SUPPRESS] game=valorant kind=combat.log_line source=log reason=combat_noise_filter phase=LIVE non_local_actor=false
+[1795646796841] [EVT_SUPPRESS] game=valorant kind=combat.log_line source=log reason=combat_noise_filter phase=LIVE non_local_actor=false
+[1795646817029] [EVT_SUPPRESS] game=valorant kind=player.kill source=valorant_hud reason=presence_not_in_match phase=IDLE in_match=false died=false presence_conn=true mode=Unrated
+[1795646819042] [EVT_SUPPRESS] game=valorant kind=player.kill source=valorant_hud reason=presence_not_in_match phase=MENUS in_match=false died=false presence_conn=true mode=Unrated
+[1795646821052] [EVT_SUPPRESS] game=valorant kind=player.kill source=valorant_hud reason=presence_not_in_match phase=INGAME in_match=false died=false presence_conn=true mode=Unrated
+[1795646823071] [EVT_SUPPRESS] game=valorant kind=player.kill source=valorant_hud reason=presence_not_in_match phase=MENUS in_match=false died=false presence_conn=true mode=Unrated
+[1795646825085] [EVT_SUPPRESS] game=valorant kind=player.kill source=valorant_hud reason=presence_not_in_match phase=MENUS in_match=false died=false presence_conn=true mode=Unrated
+[1795646971627] [EVT_SUPPRESS] game=valorant kind=player.kill source=valorant_hud reason=hud_suppressed phase=INGAME in_match=true died=false presence_conn=true mode=Unrated
+[1795646973747] [EVT_SUPPRESS] game=valorant kind=player.kill source=valorant_hud reason=hud_suppressed phase=INGAME in_match=true died=false presence_conn=true mode=Unrated
+[1795646975953] [EVT_SUPPRESS] game=valorant kind=player.kill source=valorant_hud reason=hud_suppressed phase=INGAME in_match=true died=false presence_conn=true mode=Unrated
+[1795646978030] [EVT_SUPPRESS] game=valorant kind=player.kill source=valorant_hud reason=hud_suppressed phase=INGAME in_match=true died=false presence_conn=true mode=Unrated
+[1796086859567] [EVT_SUPPRESS] game=valorant kind=combat.log_line source=log reason=died_in_round phase=IDLE mode=
+[1796086859567] [EVT_SUPPRESS] game=valorant kind=combat.log_line source=log reason=died_in_round phase=IDLE mode=
+[1796086859826] [EVT_SUPPRESS] game=x kind=kill source=vision reason=dedup phase=IDLE dedup_key=x:kill:k1
+[1796086861237] [EVT_SUPPRESS] game=cs2 kind=bomb.defused source=gsi reason=window_locked phase=IDLE open_window_id=18 split_new_window=true
+[1796086861598] [EVT_SUPPRESS] game=valorant kind=player.ace source=log reason=ace_below_threshold phase=IDLE count=Some(3) req=5
+[1796086861598] [EVT_SUPPRESS] game=battlefield kind=player.ace source=log reason=ace_disallowed_for_game phase=IDLE
+[1796086861598] [EVT_SUPPRESS] game=valorant kind=player.kill source=valorant_hud reason=hud_ocr_rejected phase=IDLE hud_ocr
+[1796086862839] [EVT_SUPPRESS] game=cs2 kind=player.kill source=synthetic_test reason=window_locked phase=IDLE open_window_id=134 split_new_window=true
+[1796087682350] [EVT_SUPPRESS] game=valorant kind=combat.log_line source=log reason=died_in_round phase=IDLE mode=
+[1796087682596] [EVT_SUPPRESS] game=x kind=kill source=vision reason=dedup phase=IDLE dedup_key=x:kill:k1
+[1796087683200] [EVT_SUPPRESS] game=cs2 kind=bomb.defused source=gsi reason=window_locked phase=IDLE open_window_id=18 split_new_window=true
+[1796087683221] [EVT_SUPPRESS] game=valorant kind=player.ace source=log reason=ace_below_threshold phase=IDLE count=Some(3) req=5
+[1796087683221] [EVT_SUPPRESS] game=battlefield kind=player.ace source=log reason=ace_disallowed_for_game phase=IDLE
+[1796087683221] [EVT_SUPPRESS] game=valorant kind=player.kill source=valorant_hud reason=hud_ocr_rejected phase=IDLE hud_ocr
+[1796088482419] [EVT_SUPPRESS] game=x kind=kill source=vision reason=dedup phase=IDLE dedup_key=x:kill:k1
+[1796088484590] [EVT_SUPPRESS] game=valorant kind=player.ace source=log reason=ace_below_threshold phase=IDLE count=Some(3) req=5
+[1796088484590] [EVT_SUPPRESS] game=battlefield kind=player.ace source=log reason=ace_disallowed_for_game phase=IDLE
+[1796088484590] [EVT_SUPPRESS] game=valorant kind=player.kill source=valorant_hud reason=hud_ocr_rejected phase=IDLE hud_ocr
+[1796089104431] [EVT_SUPPRESS] game=x kind=kill source=vision reason=dedup phase=IDLE dedup_key=x:kill:k1
+[1796089106537] [EVT_SUPPRESS] game=valorant kind=player.ace source=log reason=ace_below_threshold phase=IDLE count=Some(3) req=5
+[1796089106537] [EVT_SUPPRESS] game=battlefield kind=player.ace source=log reason=ace_disallowed_for_game phase=IDLE
+[1796089106538] [EVT_SUPPRESS] game=valorant kind=player.kill source=valorant_hud reason=hud_ocr_rejected phase=IDLE hud_ocr
