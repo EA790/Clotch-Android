@@ -310,6 +310,63 @@ pub fn draw_setting_row<R>(
     c: ThemeColors,
     add_right: impl FnOnce(&mut egui::Ui) -> R,
 ) {
+    // Below this width a 52/48 split leaves the label and its control fighting
+    // for the same pixels: "Where clips go" and its segmented buttons overlapped
+    // on a 378 pt phone. There the label goes on its own line and the control
+    // sits under it, using the full width.
+    let stacked = width < 430.0;
+
+    if stacked {
+        let label_h = if hint.is_some() { 30.0 } else { 24.0 };
+        let control_h = 40.0;
+        let (rect, _) = ui.allocate_exact_size(
+            Vec2::new(width, label_h + control_h + 6.0),
+            Sense::hover(),
+        );
+
+        let label_rect = Rect::from_min_max(
+            rect.min,
+            Pos2::new(rect.max.x, rect.min.y + label_h),
+        );
+        let control_rect = Rect::from_min_max(
+            Pos2::new(rect.min.x, rect.min.y + label_h + 6.0),
+            Pos2::new(rect.max.x, rect.min.y + label_h + 6.0 + control_h),
+        );
+
+        let mut label_ui = ui.new_child(
+            UiBuilder::new()
+                .max_rect(label_rect)
+                .layout(Layout::top_down(Align::Min)),
+        );
+        if !label.is_empty() {
+            label_ui.add(
+                egui::Label::new(RichText::new(label).size(14.0).color(c.text)).truncate(),
+            );
+        }
+        if let Some(h) = hint {
+            label_ui.add(
+                egui::Label::new(RichText::new(h).size(12.0).color(c.text_3)).truncate(),
+            );
+        }
+
+        let mut control_ui = ui.new_child(
+            UiBuilder::new()
+                .max_rect(control_rect)
+                .layout(Layout::left_to_right(Align::Center)),
+        );
+        control_ui.spacing_mut().item_spacing.x = 8.0;
+        add_right(&mut control_ui);
+
+        ui.painter().line_segment(
+            [
+                Pos2::new(rect.min.x, rect.max.y),
+                Pos2::new(rect.max.x, rect.max.y),
+            ],
+            Stroke::new(1.0_f32, c.border),
+        );
+        return;
+    }
+
     let row_h = if hint.is_some() { 54.0 } else { 44.0 };
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, row_h), Sense::hover());
 
@@ -775,5 +832,34 @@ mod layout_math_tests {
             let right_margin = w - plan.side_margin - plan.content_width;
             assert!((plan.side_margin - right_margin).abs() <= 1.0);
         }
+    }
+    #[test]
+    fn narrow_phone_content_fits_within_window() {
+        // A 1600x900 phone at 381 dpi is 378 points wide. Content must never be
+        // laid out wider than the window, or every row is clipped on the right.
+        // That is exactly what happened when the display density was applied
+        // twice: the window was treated as 158 points and the content overflowed.
+        for avail in [260.0_f32, 300.0, 320.0, 360.0, 378.0, 412.0, 480.0] {
+            let plan = layout_for(avail);
+            assert_eq!(
+                plan.columns, 1,
+                "phone width {avail} must stay single column"
+            );
+            assert!(
+                plan.content_width <= avail + 0.5,
+                "content {} wider than window {avail}",
+                plan.content_width
+            );
+            assert!(plan.side_margin >= 0.0);
+        }
+    }
+
+    #[test]
+    fn mid_width_window_uses_full_content_width() {
+        // A tablet in portrait (~600 pt) should use the space it has rather
+        // than being clamped to a phone-sized column.
+        let plan = layout_for(600.0);
+        assert_eq!(plan.columns, 1);
+        assert!((plan.content_width - 600.0).abs() < 0.5);
     }
 }

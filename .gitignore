@@ -21,3 +21,10 @@ agent/
 
 # APK build output
 dist/
+
+# Signing key: this is the app's identity, and anything holding it can publish
+# updates Android will accept as ours. Keep it backed up outside the repo.
+android/*.keystore
+android/*.jks
+*.keystore
+*.jks

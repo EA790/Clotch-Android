@@ -3,10 +3,10 @@ name: Build Android APK
 # Builds an installable APK on GitHub's runners and attaches it to the run, so a
 # phone can install it without a local Rust or Android SDK setup.
 #
-# The APK is signed with a key generated on the runner, which means a build
-# cannot replace an earlier install (Android rejects an update signed by a
-# different key). For a build you intend to keep, add a keystore to repository
-# secrets; see the note at the bottom of this file.
+# The APK is signed with the project's permanent release key, supplied as a
+# repository secret, so a new build installs over the previous one. Without the
+# secret the build falls back to a throwaway key and Android will refuse to
+# update an existing install.
 
 on:
   push:
@@ -67,9 +67,24 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Restore signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set; this build uses a throwaway key and cannot update an existing install."
+            exit 0
+          fi
+          mkdir -p android
+          printf '%s' "$KEYSTORE_B64" | base64 -d > android/clotch-release.keystore
+          chmod 600 android/clotch-release.keystore
+
       - name: Build APK
         env:
           ABI: ${{ matrix.abi }}
+          CLOTCH_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          CLOTCH_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          CLOTCH_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
         run: |
           chmod +x scripts/build-apk.sh scripts/android-env.sh
           # The script finds the SDK through ANDROID_HOME, which setup-android
@@ -90,15 +105,16 @@ jobs:
           path: dist/clotch-${{ matrix.abi }}-release.apk
           if-no-files-found: error
 
-# To sign with your own key instead of the throwaway one the script generates,
-# add these repository secrets and pass them to the build:
+# Signing secrets
+# ---------------
+# The release key is not in Git: anything holding it can publish updates that
+# Android will accept as Clotch. Set these repository secrets instead
+# (Settings -> Secrets and variables -> Actions):
 #
-#   ANDROID_KEYSTORE_BASE64  base64 -w0 your.jks
+#   ANDROID_KEYSTORE_BASE64  base64 -w0 android/clotch-release.keystore
 #   ANDROID_KEYSTORE_PASS    store password
-#   ANDROID_KEY_ALIAS        key alias
+#   ANDROID_KEY_ALIAS        key alias (clotch)
 #   ANDROID_KEY_PASS         key password
 #
-# then decode the keystore to a file and add
-#   --ks <file> --ks-pass pass:$ANDROID_KEYSTORE_PASS
-#   --ks-key-alias $ANDROID_KEY_ALIAS --key-pass pass:$ANDROID_KEY_PASS
-# to the apksigner call in scripts/build-apk.sh.
+# `scripts/build-apk.sh` reads CLOTCH_KEYSTORE(_PASS) and CLOTCH_KEY_ALIAS/PASS,
+# so local and CI builds share one identity and can update each other.

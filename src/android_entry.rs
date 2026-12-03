@@ -93,12 +93,22 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
         "Clotch",
         options,
         Box::new(move |cc| {
-            // egui defaults to one point per pixel. On a phone that makes every
-            // row, label and control a third of its intended size, so the UI is
-            // scaled to the display density the way Android does for its own
-            // widgets.
-            let scale = bridge::density_scale();
-            cc.egui_ctx.set_pixels_per_point(scale);
+            // The window already reports the display density as its native
+            // pixels-per-point, so egui's default zoom of 1.0 gives exactly
+            // Android's idea of a dp: a 1600 px / 381 dpi screen is 378 points
+            // wide and a control is as big as a finger expects.
+            //
+            // This used to call `set_pixels_per_point(density)` as well, which
+            // multiplied the density by itself (381 dpi became 5.67 ppp), so the
+            // window was treated as 158 points wide and every layout overflowed
+            // the right edge.
+            cc.egui_ctx.set_zoom_factor(1.0);
+            #[cfg(debug_assertions)]
+            eprintln!(
+                "[CLOTCH] density: metrics={:?} ppp={}",
+                bridge::display_metrics(),
+                cc.egui_ctx.pixels_per_point()
+            );
 
             Ok(Box::new(crate::gui::ClotchGuiApp::new(
                 cc, ui_bridge, ui_events,

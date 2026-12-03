@@ -108,6 +108,31 @@ pub(crate) fn copy_clip_toast() -> &'static str {
     }
 }
 
+/// Point size for a bottom-nav label, reduced when the cell is too narrow.
+fn nav_label_size(label: &str, cell_w: f32, base: f32) -> f32 {
+    let chars = label.chars().count().max(1) as f32;
+    // Proportional text averages a little under half an em per character.
+    let needed = chars * 0.52 * base;
+    let usable = (cell_w - 10.0).max(24.0);
+    if needed <= usable {
+        base
+    } else {
+        (base * usable / needed).clamp(8.5, base)
+    }
+}
+
+/// Shortens a nav label until it fits, dropping letters and adding an ellipsis.
+fn fit_nav_label(label: &str, max_w: f32, size: f32) -> String {
+    let budget = ((max_w / (size * 0.52)).floor() as usize).max(3);
+    let chars: Vec<char> = label.chars().collect();
+    if chars.len() <= budget {
+        return label.to_string();
+    }
+    let mut out: String = chars.into_iter().take(budget - 1).collect();
+    out.push('\u{2026}');
+    out
+}
+
 impl ClotchGuiApp {
     /// Navigation for phone-sized windows.
     ///
@@ -183,11 +208,16 @@ impl ClotchGuiApp {
                 }
                 let text_col = if active { c.text } else { c.text_2 };
                 let label_y = rect.center().y - if badge.is_some() { 5.0 } else { 0.0 };
+                // Five tabs across a phone leaves ~75 pt each, and "Highlights"
+                // is wider than that at 12 pt. Shrink to fit the cell, then
+                // ellipsize, so labels never overlap their neighbours.
+                let size = nav_label_size(label, cell_w, 12.0);
+                let fitted = fit_nav_label(label, cell_w - 8.0, size);
                 ui.painter().text(
-                    rect.center(),
+                    Pos2::new(rect.center().x, label_y),
                     egui::Align2::CENTER_CENTER,
-                    label,
-                    FontId::proportional(12.0),
+                    fitted,
+                    FontId::proportional(size),
                     text_col,
                 );
                 if let Some(cnt) = badge {
@@ -507,20 +537,21 @@ impl ClotchGuiApp {
                     .color(c.text),
             );
             ui.add_space(8.0);
+            // Search takes the whole row; the two actions go underneath. Side
+            // by side they collided at phone width, drawing "Open folder" and
+            // "Refresh" on top of the search placeholder.
+            self.render_search_box(ui, c);
+            ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 12.0;
-                self.render_search_box(ui, c);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 12.0;
-                    if text_action_link(ui, scan_label, c.text_2, c.text).clicked()
-                        && !self.scan_in_progress
-                    {
-                        trigger_rescan = true;
-                    }
-                    if text_action_link(ui, "Open folder", c.text_2, c.text).clicked() {
-                        open_clips_folder = true;
-                    }
-                });
+                ui.spacing_mut().item_spacing.x = 14.0;
+                if text_action_link(ui, "Open folder", c.text_2, c.text).clicked() {
+                    open_clips_folder = true;
+                }
+                if text_action_link(ui, scan_label, c.text_2, c.text).clicked()
+                    && !self.scan_in_progress
+                {
+                    trigger_rescan = true;
+                }
             });
         } else {
             ui.horizontal(|ui| {
@@ -562,7 +593,16 @@ impl ClotchGuiApp {
         // cell would be about 60px wide, too narrow for "12h 04m", so they wrap
         // into a grid instead: 3 across on a phone, all 5 on anything wider.
         let strip_w = ui.available_width().max(200.0);
-        let per_row = if strip_w < 520.0 { 3 } else { 5 };
+        // "Clutches" needs about 90 pt; three cells on a 340 pt screen leaves
+        // ~113 each but the value font eats the rest, so the narrowest phones
+        // get two columns and the taller grid.
+        let per_row = if strip_w < 360.0 {
+            2
+        } else if strip_w < 520.0 {
+            3
+        } else {
+            5
+        };
         let rows = (self.cached_kpis.len() + per_row - 1) / per_row;
         let cell_h = 58.0;
         let strip_h = cell_h * rows as f32;

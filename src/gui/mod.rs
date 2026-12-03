@@ -2825,6 +2825,22 @@ impl eframe::App for ClotchGuiApp {
             }
         }
 
+        // Logged once per orientation change rather than every frame, which
+        // would flood logcat at 60 fps.
+        #[cfg(all(target_os = "android", debug_assertions))]
+        {
+            use std::sync::atomic::{AtomicI32, Ordering};
+            static LAST_W: AtomicI32 = AtomicI32::new(-1);
+            let w = ctx.screen_rect().width() as i32;
+            if LAST_W.swap(w, Ordering::Relaxed) != w {
+                eprintln!(
+                    "[CLOTCH] viewport: screen_rect={:?} ppp={} narrow={}",
+                    ctx.screen_rect(),
+                    ctx.pixels_per_point(),
+                    narrow
+                );
+            }
+        }
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::none()

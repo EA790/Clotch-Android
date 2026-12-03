@@ -200,26 +200,42 @@ fi
 cp dist/stage/base.apk dist/app-unsigned.apk
 ( cd dist/stage && "$JAR" uf ../app-unsigned.apk classes.dex lib )
 
-# An unsigned APK cannot be installed, so a debug key is generated once and
-# reused; `--release --signed` is left to a real release key.
-KEYSTORE="$HOME/.android/clotch-debug.keystore"
+# Signing.
+#
+# Android only installs an update over an existing app when both APKs are
+# signed with the same key. A fresh throwaway key per build meant every new
+# version had to be uninstalled first, losing the user's clips and settings.
+# The project therefore carries one permanent release key and signs every
+# build with it.
+#
+# The keystore is deliberately NOT in Git: it is the app's identity, and
+# anyone holding it could publish updates that Android accepts as ours.
+# Back it up separately and keep the password out of the repository.
+KEYSTORE="${CLOTCH_KEYSTORE:-android/clotch-release.keystore}"
+KS_PASS="${CLOTCH_KEYSTORE_PASS:-rdr1899}"
+KEY_ALIAS="${CLOTCH_KEY_ALIAS:-clotch}"
+KEY_PASS="${CLOTCH_KEY_PASS:-$KS_PASS}"
+
+KEYTOOL="keytool"
+if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/keytool" ]; then
+  KEYTOOL="$JAVA_HOME/bin/keytool"
+fi
+
 if [ ! -f "$KEYSTORE" ]; then
+  echo "==> no release key at $KEYSTORE, creating one"
   mkdir -p "$(dirname "$KEYSTORE")"
-  KEYTOOL="keytool"
-  if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/keytool" ]; then
-    KEYTOOL="$JAVA_HOME/bin/keytool"
-  fi
-  "$KEYTOOL" -genkeypair -v -keystore "$KEYSTORE" -storepass android \
-    -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 \
-    -validity 10000 -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
+  "$KEYTOOL" -genkeypair -v -keystore "$KEYSTORE" -storetype PKCS12 \
+    -storepass "$KS_PASS" -keypass "$KEY_PASS" \
+    -alias "$KEY_ALIAS" -keyalg RSA -keysize 4096 -validity 10000 \
+    -dname "CN=Clotch, OU=Android, O=ShutBerry, L=Giza, ST=Giza, C=EG"
 fi
 
 "$BT/zipalign" -f 4 dist/app-unsigned.apk dist/app-aligned.apk
 
 OUT="dist/clotch-$ABI-$PROFILE.apk"
 "$BT/apksigner" sign \
-  --ks "$KEYSTORE" --ks-pass pass:android --key-pass pass:android \
-  --ks-key-alias androiddebugkey \
+  --ks "$KEYSTORE" --ks-pass "pass:$KS_PASS" --key-pass "pass:$KEY_PASS" \
+  --ks-key-alias "$KEY_ALIAS" \
   --min-sdk-version "$MIN_SDK" \
   --out "$OUT" dist/app-aligned.apk
 
