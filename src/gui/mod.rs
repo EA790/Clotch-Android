@@ -508,6 +508,11 @@ impl ClotchGuiApp {
 
         let initial_clips_dir = bridge.resolve_active_clips_dir();
         let active_clips_dir_label = initial_clips_dir.to_string_lossy().to_string();
+        // Debug builds only: on a phone the save path is drawn as pixels, not
+        // as a text widget, so it cannot be read back from the view hierarchy.
+        // stderr shows up in `adb logcat` under RustStdoutStderr.
+        #[cfg(all(target_os = "android", debug_assertions))]
+        eprintln!("[CLOTCH] clips_dir={active_clips_dir_label}");
         let app_data_root = crate::core::config::resolve_unified_app_data_root();
         let app_data_hint = format!("Saved in {}", app_data_root.to_string_lossy());
         let custom_path_str = match &cfg.storage.mode {
@@ -2026,6 +2031,14 @@ impl ClotchGuiApp {
                     StorageMode::AutoPartition => clips_dir.clone(),
                 };
                 let folder_status = bridge.validate_and_query_folder_free_gb(&check_dir);
+                // Debug builds only: confirms on a device that the free-space
+                // figure is a real measurement rather than an error.
+                #[cfg(all(target_os = "android", debug_assertions))]
+                eprintln!(
+                    "[CLOTCH] storage probe {} -> {:?}",
+                    check_dir.display(),
+                    folder_status.as_ref().map(|g| format!("{g:.2} GB free"))
+                );
                 let storage = crate::clips::compute_storage_breakdown(&clips_dir);
                 let thumb_disk_bytes = crate::clips::query_thumbnail_cache_disk_bytes(
                     &crate::clips::resolve_thumbs_cache_dir(),
