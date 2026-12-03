@@ -28,3 +28,5 @@ android/*.keystore
 android/*.jks
 *.keystore
 *.jks
+# Contains the base64 release keystore; real secrets stay out of Git.
+android/SIGNING-SECRETS.txt
