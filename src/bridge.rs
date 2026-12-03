@@ -145,6 +145,85 @@ impl AppSettings {
     }
 }
 
+/// Free bytes on the filesystem that contains `path`.
+///
+/// `statvfs` reports the whole filesystem, so a folder inside app storage
+/// answers for all of `/data` - which is the space the app can really use, and
+/// what the settings row is asking about.
+fn free_space_bytes(path: &Path) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        use std::ffi::CString;
+        use std::os::raw::{c_char, c_int, c_ulong};
+
+        // Declared here rather than adding a libc crate for one call. The
+        // layout matches 64-bit Linux and Android, and 32-bit with 64-bit
+        // off_t (which is what both use now).
+        #[repr(C)]
+        struct StatVfs {
+            f_bsize: c_ulong,
+            f_frsize: c_ulong,
+            f_blocks: u64,
+            f_bfree: u64,
+            f_bavail: u64,
+            f_files: u64,
+            f_ffree: u64,
+            f_favail: u64,
+            f_fsid: c_ulong,
+            f_flag: c_ulong,
+            f_namemax: c_ulong,
+            f_spare: [c_int; 6],
+        }
+
+        extern "C" {
+            fn statvfs(path: *const c_char, buf: *mut StatVfs) -> c_int;
+        }
+
+        let c_path = CString::new(path.as_os_str().to_str()?.as_bytes()).ok()?;
+        let mut buf = StatVfs {
+            f_bsize: 0,
+            f_frsize: 0,
+            f_blocks: 0,
+            f_bfree: 0,
+            f_bavail: 0,
+            f_files: 0,
+            f_ffree: 0,
+            f_favail: 0,
+            f_fsid: 0,
+            f_flag: 0,
+            f_namemax: 0,
+            f_spare: [0; 6],
+        };
+        // SAFETY: `c_path` is NUL-terminated and `buf` is an owned struct that
+        // outlives the call.
+        if unsafe { statvfs(c_path.as_ptr(), &mut buf) } != 0 {
+            return None;
+        }
+        let block = if buf.f_frsize > 0 { buf.f_frsize } else { buf.f_bsize };
+        // `f_bavail`, not `f_bfree`: the latter includes blocks reserved for
+        // root, which the app can never use.
+        Some(buf.f_bavail.saturating_mul(block as u64))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::PCWSTR;
+        use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+        let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+        wide.push(0);
+        let mut free_bytes = 0u64;
+        let ok = unsafe {
+            GetDiskFreeSpaceExW(PCWSTR(wide.as_ptr()), Some(&mut free_bytes), None, None)
+        };
+        ok.ok().map(|_| free_bytes)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = path;
+        None
+    }
+}
+
 #[derive(Clone)]
 pub struct UiBridge {
     config: Arc<RwLock<RecorderConfig>>,
@@ -483,7 +562,17 @@ impl UiBridge {
                 return Ok(gb);
             }
         }
-        Ok(50.0)
+        // Real free space, from the filesystem that holds `path`.
+        //
+        // This used to return a made-up 50 GB whenever the Windows API was not
+        // available, which told users they had room they did not have.
+        let free_bytes = free_space_bytes(path)
+            .ok_or_else(|| "could not read free space for that folder".to_string())?;
+        let gb = free_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+        if let Ok(mut guard) = cache_mutex.lock() {
+            *guard = Some((path.to_path_buf(), std::time::Instant::now(), gb));
+        }
+        Ok(gb)
     }
 
     pub fn trigger_firebase_telemetry_sync_now(&self) {
@@ -1358,4 +1447,19 @@ fn move_to_trash(path: &Path) -> Result<(), String> {
         let _ = path;
         Err("Deleting clips is not supported on this platform".to_string())
     }
+}
+
+#[cfg(test)]
+mod free_space_tests {
+#[test]
+fn free_space_reports_real_numbers() {
+    let cfg = crate::recorder::engine::config::RecorderConfig::default();
+    let b = crate::bridge::UiBridge::new(cfg, None);
+    let dir = std::env::temp_dir();
+    let gb = b.validate_and_query_folder_free_gb(&dir).expect("free space");
+    println!("free_gb={gb:.2}");
+    assert!(gb != 50.0, "still the placeholder 50 GB");
+    assert!(gb >= 0.0);
+}
+
 }

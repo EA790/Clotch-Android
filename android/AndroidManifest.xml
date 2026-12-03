@@ -27,8 +27,11 @@
         android:hasCode="true"
         android:extractNativeLibs="true">
 
+        <!-- NoTitleBar: the app draws its own header, and the stock action bar
+             above it wasted about 50dp of a phone screen. -->
         <activity
             android:name="app.clotch.ClotchActivity"
+            android:theme="@android:style/Theme.NoTitleBar"
             android:exported="true"
             android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density|navigation|keyboard"

@@ -145,11 +145,16 @@ impl ClotchGuiApp {
             ),
         ];
 
+        // `available_height` is zero inside a horizontal layout, which made the
+        // click targets zero-sized: the labels drew but no tap ever hit them.
+        // The panel's own height is the right value.
+        let bar_h = ui.max_rect().height().max(40.0);
+        let bar_w = ui.available_width();
         ui.horizontal(|ui| {
-            let cell_w = (ui.available_width() / items.len() as f32).floor();
+            let cell_w = (bar_w / items.len() as f32).floor();
             for (label, target, badge, active) in items {
                 let (rect, resp) = ui.allocate_exact_size(
-                    Vec2::new(cell_w, ui.available_height()),
+                    Vec2::new(cell_w, bar_h),
                     Sense::click(),
                 );
                 if active {

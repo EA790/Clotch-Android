@@ -93,6 +93,13 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
         "Clotch",
         options,
         Box::new(move |cc| {
+            // egui defaults to one point per pixel. On a phone that makes every
+            // row, label and control a third of its intended size, so the UI is
+            // scaled to the display density the way Android does for its own
+            // widgets.
+            let scale = bridge::density_scale();
+            cc.egui_ctx.set_pixels_per_point(scale);
+
             Ok(Box::new(crate::gui::ClotchGuiApp::new(
                 cc, ui_bridge, ui_events,
             )))

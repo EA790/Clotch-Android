@@ -303,7 +303,29 @@ impl StorageManager {
     }
 
     pub fn resolve_clips_root(config: &StorageConfig) -> Result<PathBuf, String> {
-        let videos = crate::core::shell::user_videos_dir();
+        // Android has one volume and the app owns exactly one directory in it.
+        // There is no drive to rank and no partition to choose, so a custom
+        // folder is honoured and anything else means "the app's own storage".
+        #[cfg(target_os = "android")]
+        {
+            if let StorageMode::Custom(path) = &config.mode {
+                if std::fs::create_dir_all(path).is_ok() {
+                    return Ok(crate::core::shell::strip_verbatim_prefix(path));
+                }
+            }
+            let files = crate::platform::android::bridge::files_dir().ok_or_else(|| {
+                "Android files directory is unavailable".to_string()
+            })?;
+            let root = files.join("ClotchClips");
+            std::fs::create_dir_all(&root)
+                .map_err(|e| format!("cannot create {}: {e}", root.display()))?;
+            return Ok(crate::core::shell::strip_verbatim_prefix(&root));
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+        // Android resolves to the app's persistent files directory rather than
+        // the system cache, so clips survive the system reclaiming space.
+        let videos = crate::core::shell::default_clips_parent_dir();
         let documents = crate::core::shell::user_documents_dir();
         let exe_parent = crate::core::shell::current_exe_parent_dir();
         match &config.mode {
@@ -334,6 +356,7 @@ impl StorageManager {
                     exe_parent.as_deref(),
                 )
             }
+        }
         }
     }
 

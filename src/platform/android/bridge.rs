@@ -301,6 +301,143 @@ pub fn start_virtual_display(
     Ok(Started { display, projection })
 }
 
+/// The app's private, persistent directory (`Context.getFilesDir`).
+///
+/// This is where clips belong. The cache directory must not be used: Android
+/// deletes it under storage pressure and the user cannot recover from that, so
+/// recordings would disappear without any error.
+pub fn files_dir() -> Option<std::path::PathBuf> {
+    let res = with_activity(|env, activity| -> Option<String> {
+        let path = env
+            .call_method(
+                activity,
+                jni_str!("getFilesDir"),
+                jni_sig!("()Ljava/io/File;"),
+                &[],
+            )
+            .ok()?
+            .l()
+            .ok()?;
+        let abs = env
+            .call_method(&path, jni_str!("getAbsolutePath"), jni_sig!("()Ljava/lang/String;"), &[])
+            .ok()?
+            .l()
+            .ok()?;
+        let java_str = env.cast_local::<jni::objects::JString>(abs).ok()?;
+        env.get_string(&java_str).ok().map(|s| s.into())
+    });
+    res.ok().flatten().map(std::path::PathBuf::from)
+}
+
+/// Display density as a scale factor: 1.0 means 160 dpi.
+///
+/// egui works in points, and a point is meant to be a physical size rather than
+/// a pixel, so the UI has to be scaled by this on Android. Without it a 1080p
+/// phone reports 1080 points wide and every row is drawn at a third of the
+/// size it should be.
+pub fn density_scale() -> f32 {
+    let (_, _, dpi) = display_metrics();
+    if dpi <= 0 {
+        return 1.0;
+    }
+    (dpi as f32 / 160.0).clamp(0.75, 4.0)
+}
+
+/// Height of the navigation bar (gesture pill or buttons), in physical pixels.
+pub fn nav_bar_height_px() -> i32 {
+    // `navigation_bar_height` is not a public resource on every version, so a
+    // failure here just means no extra padding rather than a wrong layout.
+    let res = with_activity(|env, activity| -> Option<i32> {
+        let resources = env
+            .call_method(
+                activity,
+                jni_str!("getResources"),
+                jni_sig!("()Landroid/content/res/Resources;"),
+                &[],
+            )
+            .ok()?
+            .l()
+            .ok()?;
+        let name = env.new_string("navigation_bar_height").ok()?;
+        let kind = env.new_string("dimen").ok()?;
+        let pkg = env.new_string("android").ok()?;
+        let id = env
+            .call_method(
+                &resources,
+                jni_str!("getIdentifier"),
+                jni_sig!("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I"),
+                &[JValue::from(&name), JValue::from(&kind), JValue::from(&pkg)],
+            )
+            .ok()?
+            .i()
+            .ok()?;
+        if id <= 0 {
+            return None;
+        }
+        env.call_method(
+            &resources,
+            jni_str!("getDimensionPixelSize"),
+            jni_sig!("(I)I"),
+            &[JValue::from(id)],
+        )
+        .ok()?
+        .i()
+        .ok()
+    });
+    res.ok().flatten().unwrap_or(0)
+}
+
+/// Height of the status bar, in physical pixels.
+///
+/// The app is drawn edge to edge so the recording preview can fill the screen,
+/// which means content would otherwise start underneath the status bar.
+pub fn status_bar_height_px() -> i32 {
+    let res = with_activity(|env, activity| -> Option<i32> {
+        let resources = env
+            .call_method(
+                activity,
+                jni_str!("getResources"),
+                jni_sig!("()Landroid/content/res/Resources;"),
+                &[],
+            )
+            .ok()?
+            .l()
+            .ok()?;
+        // The strings have to be made before the call: building them inline
+        // would borrow `env` again while `call_method` already holds it.
+        let name = env.new_string("status_bar_height").ok()?;
+        let kind = env.new_string("dimen").ok()?;
+        let pkg = env.new_string("android").ok()?;
+        let id = env
+            .call_method(
+                &resources,
+                jni_str!("getIdentifier"),
+                jni_sig!("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I"),
+                &[
+                    JValue::from(&name),
+                    JValue::from(&kind),
+                    JValue::from(&pkg),
+                ],
+            )
+            .ok()?
+            .i()
+            .ok()?;
+        if id <= 0 {
+            return None;
+        }
+        env.call_method(
+            &resources,
+            jni_str!("getDimensionPixelSize"),
+            jni_sig!("(I)I"),
+            &[JValue::from(id)],
+        )
+        .ok()?
+        .i()
+        .ok()
+    });
+    res.ok().flatten().unwrap_or(0)
+}
+
 /// Screen size and density, read from the Activity's resources.
 pub fn display_metrics() -> (i32, i32, i32) {
     let res = with_activity(|env, activity| -> Option<(i32, i32, i32)> {

@@ -89,6 +89,71 @@ impl ClotchGuiApp {
         self.cached_storage_breakdown = None;
     }
 
+    /// The period selector, Sync and Add match controls, for the wide layout
+    /// where they sit on the same line as the title.
+    fn stats_header_actions(
+        &mut self,
+        ui: &mut egui::Ui,
+        c: ThemeColors,
+        trigger_refresh: &mut bool,
+        trigger_sync_logs: &mut bool,
+    ) {
+        if !self.stats_subview_wrapped {
+            if draw_ghost_button(ui, "+ Add match", self.match_modal.open, c).clicked() {
+                self.match_modal = MatchRecordModalState {
+                    open: true,
+                    game: if self.stats_game_filter != "All" {
+                        self.stats_game_filter.clone()
+                    } else {
+                        String::new()
+                    },
+                    ..Default::default()
+                };
+            }
+            let sync_lbl = if self.telemetry_sync_in_progress {
+                "Syncing..."
+            } else {
+                "Sync games"
+            };
+            if draw_primary_button(ui, sync_lbl, !self.telemetry_sync_in_progress, c).clicked()
+                && !self.telemetry_sync_in_progress
+            {
+                *trigger_sync_logs = true;
+            }
+            let mut period_label = match self.stats_window_days {
+                7 => "7 days",
+                30 => "30 days",
+                90 => "90 days",
+                _ => "All time",
+            };
+            if draw_segmented_buttons(
+                ui,
+                "stats_period_seg",
+                &["7 days", "30 days", "90 days", "All time"],
+                &mut period_label,
+                c,
+            ) {
+                self.stats_window_days = match period_label {
+                    "7 days" => 7,
+                    "30 days" => 30,
+                    "90 days" => 90,
+                    _ => 0,
+                };
+                *trigger_refresh = true;
+            }
+        } else {
+            let mut yr_label = if self.wrapped_year_filter == 2026 {
+                "2026"
+            } else {
+                "All time"
+            };
+            if draw_segmented_buttons(ui, "wrapped_yr_seg", &["2026", "All time"], &mut yr_label, c) {
+                self.wrapped_year_filter = if yr_label == "2026" { 2026 } else { 0 };
+                *trigger_refresh = true;
+            }
+        }
+    }
+
     pub(crate) fn render_stats_view(
         &mut self,
         ui: &mut egui::Ui,
@@ -158,38 +223,13 @@ impl ClotchGuiApp {
                         trigger_refresh = true;
                     }
 
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
+                    // A phone cannot fit the period selector, Sync and Add match
+                    // beside the title, so those move to their own rows.
+                    let narrow = ui.available_width() < NARROW_BREAKPOINT;
+
+                    if narrow {
                         if !self.stats_subview_wrapped {
-                            if draw_ghost_button(ui, "+ Add match", self.match_modal.open, c)
-                                .clicked()
-                            {
-                                self.match_modal = MatchRecordModalState {
-                                    open: true,
-                                    game: if self.stats_game_filter != "All" {
-                                        self.stats_game_filter.clone()
-                                    } else {
-                                        String::new()
-                                    },
-                                    ..Default::default()
-                                };
-                            }
-                            let sync_lbl = if self.telemetry_sync_in_progress {
-                                "Syncing..."
-                            } else {
-                                "Sync games"
-                            };
-                            if draw_primary_button(
-                                ui,
-                                sync_lbl,
-                                !self.telemetry_sync_in_progress,
-                                c,
-                            )
-                            .clicked()
-                                && !self.telemetry_sync_in_progress
-                            {
-                                trigger_sync_logs = true;
-                            }
+                            ui.add_space(8.0);
                             let mut period_label = match self.stats_window_days {
                                 7 => "7 days",
                                 30 => "30 days",
@@ -211,6 +251,34 @@ impl ClotchGuiApp {
                                 };
                                 trigger_refresh = true;
                             }
+                            ui.add_space(8.0);
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                if draw_ghost_button(ui, "+ Add match", self.match_modal.open, c)
+                                    .clicked()
+                                {
+                                    self.match_modal = MatchRecordModalState {
+                                        open: true,
+                                        game: if self.stats_game_filter != "All" {
+                                            self.stats_game_filter.clone()
+                                        } else {
+                                            String::new()
+                                        },
+                                        ..Default::default()
+                                    };
+                                }
+                                let sync_lbl = if self.telemetry_sync_in_progress {
+                                    "Syncing..."
+                                } else {
+                                    "Sync games"
+                                };
+                                if draw_primary_button(ui, sync_lbl, !self.telemetry_sync_in_progress, c)
+                                    .clicked()
+                                    && !self.telemetry_sync_in_progress
+                                {
+                                    trigger_sync_logs = true;
+                                }
+                            });
                         } else {
                             let mut yr_label = if self.wrapped_year_filter == 2026 {
                                 "2026"
@@ -232,7 +300,17 @@ impl ClotchGuiApp {
                                 trigger_refresh = true;
                             }
                         }
-                    });
+                    } else {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            self.stats_header_actions(
+                                ui,
+                                c,
+                                &mut trigger_refresh,
+                                &mut trigger_sync_logs,
+                            );
+                        });
+                    }
                 });
 
                 ui.add_space(10.0);
@@ -427,7 +505,11 @@ impl ClotchGuiApp {
         });
         ui.add_space(14.0);
 
-        let card_w = ui.available_width().clamp(440.0, 680.0);
+        // 440 was the desktop minimum, which is wider than a phone's whole
+        // content area, so the card overflowed and got clipped on the right.
+        // On a narrow window it simply takes the width available.
+        let avail = ui.available_width().max(200.0);
+        let card_w = if avail < 440.0 { avail } else { avail.clamp(440.0, 680.0) };
         let card_h = 540.0f32;
         let (card_rect, _) = ui.allocate_exact_size(Vec2::new(card_w, card_h), Sense::hover());
         let p = ui.painter();

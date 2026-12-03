@@ -252,6 +252,23 @@ const FOLDERID_DOCUMENTS: Guid = Guid {
     data4: [0xAD, 0xB4, 0x6C, 0x85, 0x48, 0x03, 0x69, 0xC7],
 };
 
+/// Where recordings are stored when the user has not chosen a folder.
+///
+/// Android gives every app a private files directory that survives reboots and
+/// is removed only when the app is uninstalled. That is the right home for
+/// clips; the cache directory, which `user_videos_dir` could otherwise resolve
+/// to, is deleted by the system when storage runs low.
+#[cfg(target_os = "android")]
+pub fn default_clips_parent_dir() -> Option<PathBuf> {
+    crate::platform::android::bridge::files_dir()
+}
+
+/// Desktop falls back to the user's Videos folder.
+#[cfg(not(target_os = "android"))]
+pub fn default_clips_parent_dir() -> Option<PathBuf> {
+    user_videos_dir()
+}
+
 pub fn user_videos_dir() -> Option<PathBuf> {
     #[cfg(windows)]
     {

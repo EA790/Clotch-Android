@@ -309,6 +309,13 @@ fn primary_font_candidates() -> &'static [&'static str] {
         r"C:\Windows\Fonts\arial.ttf",
         "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        // Android has no /usr/share/fonts. Roboto is the system UI face; the
+        // Noto variants cover what it does not (symbols, CJK, Arabic), and
+        // they live at fixed paths on every Android version since 5.0.
+        "/system/fonts/Roboto-Regular.ttf",
+        "/system/fonts/NotoSans-Regular.ttf",
+        "/system/fonts/RobotoFlex.ttf",
+        "/product/fonts/Roboto-Regular.ttf",
     ]
 }
 
@@ -317,16 +324,22 @@ fn fallback_candidates(kind: FallbackKind) -> &'static [&'static str] {
         FallbackKind::Symbols => &[
             r"C:\Windows\Fonts\seguisym.ttf",
             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/system/fonts/NotoSansSymbols-Regular.ttf",
+            "/system/fonts/NotoSansSymbols2-Regular.ttf",
         ],
         FallbackKind::Cjk => &[
             r"C:\Windows\Fonts\msyh.ttc",
             r"C:\Windows\Fonts\YuGothR.ttc",
             "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+            "/system/fonts/NotoSansCJK-Regular.ttc",
+            "/system/fonts/NotoSansSC-Regular.otf",
         ],
         FallbackKind::Arabic => &[
             r"C:\Windows\Fonts\tahoma.ttf",
             r"C:\Windows\Fonts\arial.ttf",
             "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf",
+            "/system/fonts/NotoNaskhArabic-Regular.ttf",
+            "/system/fonts/NotoSansArabic-Regular.ttf",
         ],
     }
 }
@@ -380,6 +393,8 @@ fn install_legacy_eager_fonts(ctx: &egui::Context) {
         r"C:\Windows\Fonts\seguisym.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf",
+        "/system/fonts/Roboto-Regular.ttf",
+        "/system/fonts/NotoSansSymbols-Regular.ttf",
     ];
     let mut total_bytes = 0usize;
     for (idx, path) in candidate_paths.iter().enumerate() {

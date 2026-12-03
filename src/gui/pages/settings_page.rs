@@ -301,7 +301,12 @@ impl ClotchGuiApp {
                             ui,
                             settings_w,
                             "Where clips go",
-                            Some("picks the drive with the most space"),
+                            // "drive" is Windows language; phones have storage.
+                            Some(if cfg!(target_os = "android") {
+                                "keeps clips in the app's storage"
+                            } else {
+                                "picks the drive with the most space"
+                            }),
                             c,
                             |ui| {
                                 let mut mode_str = if is_custom_storage {
@@ -333,9 +338,9 @@ impl ClotchGuiApp {
                         let path_sub_hint = match &self.folder_validation_status {
                             Some(Ok(free_gb)) => {
                                 if is_custom_storage {
-                                    format!("Custom folder · {free_gb:.1} GB free")
+                                    format!("Custom folder · {}", format_free_space(*free_gb))
                                 } else {
-                                    format!("Picked for you · {free_gb:.1} GB free")
+                                    format!("Picked for you · {}", format_free_space(*free_gb))
                                 }
                             }
                             Some(Err(err)) => format!("Can't save here ({err}). Pick another folder."),
@@ -366,10 +371,23 @@ impl ClotchGuiApp {
                                             .font(FontId::monospace(12.0)),
                                     );
                                 } else {
-                                    ui.label(
-                                        RichText::new(self.active_clips_dir_label.as_str())
-                                            .font(FontId::monospace(12.0))
-                                            .color(c.text_2),
+                                    // A full Android path is far wider than the
+                                    // space left of this row, and a label in a
+                                    // right-aligned layout grows leftwards off
+                                    // the screen. Show the tail of it and let
+                                    // the label truncate if even that is too
+                                    // wide.
+                                    let shown = short_path_for_display(
+                                        self.active_clips_dir_label.as_str(),
+                                        settings_w,
+                                    );
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(shown)
+                                                .font(FontId::monospace(11.5))
+                                                .color(c.text_2),
+                                        )
+                                        .truncate(),
                                     );
                                 }
                             },
@@ -928,6 +946,35 @@ pub(crate) fn check_missing_mic(
         None
     } else {
         Some(saved.to_string())
+    }
+}
+
+/// Shortens a save path so it fits in a settings row.
+///
+/// `/data/user/0/app.clotch/files/ClotchClips` is about 40 characters and the
+/// value column is a fraction of that on a phone, so only the last two
+/// segments are shown there. Wide windows keep the whole path.
+fn short_path_for_display(path: &str, row_width: f32) -> String {
+    if row_width >= 520.0 {
+        return path.to_string();
+    }
+    let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+    if parts.len() <= 2 {
+        return path.to_string();
+    }
+    format!(".../{}/{}", parts[parts.len() - 2], parts[parts.len() - 1])
+}
+
+/// Free space, rounded the way a person would say it.
+///
+/// Values under 10 GB keep one decimal because the difference between 2 and 3
+/// GB matters when space is tight; above that a whole number is plenty and
+/// avoids the "50.0 GB" look of a placeholder.
+fn format_free_space(gb: f64) -> String {
+    if gb < 10.0 {
+        format!("{gb:.1} GB free")
+    } else {
+        format!("{:.0} GB free", gb)
     }
 }
 

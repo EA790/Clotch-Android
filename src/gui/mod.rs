@@ -277,6 +277,10 @@ pub struct ClotchGuiApp {
     pub(crate) cached_game_rows: Vec<(String, String, usize, Color32)>,
     pub(crate) cached_kpis: [(String, String); 5],
     pub(crate) cached_header_title: String,
+    /// Height of the system status bar in points, 0 on desktop.
+    pub(crate) top_inset: f32,
+    /// Height of the system navigation bar in points, 0 on desktop.
+    pub(crate) bottom_inset: f32,
     pub(crate) cached_grid: ClipGridCache,
     pub(crate) cards_dirty: bool,
     pub(crate) filters_dirty: bool,
@@ -532,6 +536,28 @@ impl ClotchGuiApp {
             cached_game_rows: Vec::new(),
             cached_kpis: Default::default(),
             cached_header_title: "All clips".to_string(),
+            top_inset: { 
+                #[cfg(target_os = "android")]
+                {
+                    crate::platform::android::bridge::status_bar_height_px() as f32
+                        / crate::platform::android::bridge::density_scale().max(0.5)
+                }
+                #[cfg(not(target_os = "android"))]
+                {
+                    0.0
+                }
+            },
+            bottom_inset: {
+                #[cfg(target_os = "android")]
+                {
+                    crate::platform::android::bridge::nav_bar_height_px() as f32
+                        / crate::platform::android::bridge::density_scale().max(0.5)
+                }
+                #[cfg(not(target_os = "android"))]
+                {
+                    0.0
+                }
+            },
             cached_grid: ClipGridCache::default(),
             cards_dirty: true,
             filters_dirty: true,
@@ -2758,7 +2784,9 @@ impl eframe::App for ClotchGuiApp {
         if self.view != ViewTab::Editor {
             if narrow {
                 egui::TopBottomPanel::bottom("clotch_bottom_nav")
-                    .exact_height(56.0)
+                    // Phones with gesture navigation reserve a strip at the
+                    // bottom; the bar sits above it instead of under it.
+                    .exact_height(56.0 + self.bottom_inset)
                     .frame(
                         egui::Frame::none()
                             .fill(c.bg)
@@ -2790,8 +2818,15 @@ impl eframe::App for ClotchGuiApp {
                     .fill(c.bg)
                     .inner_margin(if narrow {
                         // A phone has ~360dp of usable width; the desktop gutter
-                        // would eat a sixth of it.
-                        Margin::symmetric(14, 12)
+                        // would eat a sixth of it. The extra top margin keeps
+                        // the first row clear of the status bar, which the app
+                        // draws underneath.
+                        Margin {
+                            left: 14,
+                            right: 14,
+                            top: 12 + self.top_inset as i8,
+                            bottom: 12,
+                        }
                     } else {
                         Margin {
                             left: 28,
