@@ -20,7 +20,12 @@ pub mod core;
 pub mod dev_probe;
 pub mod editor;
 pub mod games;
+/// The desktop front end. Android runs [`ui_slint`] instead; see that module for
+/// why the phone UI is a separate surface rather than a scaled-down copy.
+#[cfg(not(target_os = "android"))]
 pub mod gui;
+#[cfg(target_os = "android")]
+pub mod ui_slint;
 pub mod integrations;
 pub mod platform;
 pub mod recorder;

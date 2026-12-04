@@ -14,6 +14,9 @@ pub mod core;
 pub mod dev_probe;
 pub mod editor;
 pub mod games;
+/// Desktop front end. On Android the binary is not built at all; the APK loads
+/// the library, whose UI lives in `ui_slint`.
+#[cfg(not(target_os = "android"))]
 pub mod gui;
 pub mod integrations;
 pub mod platform;

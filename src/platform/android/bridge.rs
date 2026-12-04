@@ -301,6 +301,69 @@ pub fn start_virtual_display(
     Ok(Started { display, projection })
 }
 
+/// Opens a folder in the system file manager.
+///
+/// Android has no "open directory" equivalent of a desktop file manager call,
+/// so this asks the DocumentsUI provider for the matching document URI. It is
+/// best-effort: phones without a directory browser simply get `false` and the
+/// caller keeps its toast as the only feedback.
+pub fn open_folder(path: &std::path::Path) -> bool {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("ClotchClips")
+        .to_string();
+    let uri = format!(
+        "content://com.android.externalstorage.documents/document/primary%3A{}",
+        name
+    );
+    with_activity(|env, activity| -> bool {
+        let action = match env.new_string("android.intent.action.VIEW") {
+            Ok(s) => s,
+            Err(_) => return false,
+        };
+        let uri_j = match env.new_string(&uri) {
+            Ok(s) => s,
+            Err(_) => return false,
+        };
+        let uri_obj = match env.call_static_method(
+            jni_str!("android/net/Uri"),
+            jni_str!("parse"),
+            jni_sig!("(Ljava/lang/String;)Landroid/net/Uri;"),
+            &[JValue::Object(&uri_j)],
+        ) {
+            Ok(v) => match v.l() {
+                Ok(o) => o,
+                Err(_) => return false,
+            },
+            Err(_) => return false,
+        };
+        let intent = match env.new_object(
+            jni_str!("android/content/Intent"),
+            jni_sig!("(Ljava/lang/String;Landroid/net/Uri;)V"),
+            &[JValue::Object(&action), JValue::Object(&uri_obj)],
+        ) {
+            Ok(i) => i,
+            Err(_) => return false,
+        };
+        // FLAG_ACTIVITY_NEW_TASK: the call may not come from an Activity context.
+        let _ = env.call_method(
+            &intent,
+            jni_str!("addFlags"),
+            jni_sig!("(I)Landroid/content/Intent;"),
+            &[JValue::Int(0x1000_0000)],
+        );
+        env.call_method(
+            activity,
+            jni_str!("startActivity"),
+            jni_sig!("(Landroid/content/Intent;)V"),
+            &[JValue::Object(&intent)],
+        )
+        .is_ok()
+    })
+    .unwrap_or(false)
+}
+
 /// The app's private, persistent directory (`Context.getFilesDir`).
 ///
 /// This is where clips belong. The cache directory must not be used: Android

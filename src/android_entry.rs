@@ -1,16 +1,18 @@
 //! Android app bootstrap.
 //!
-//! The Android counterpart of `fn main`. winit owns the entry point: the
-//! library exports `android_main(app: AndroidApp)`, and eframe's `run_native`
-//! builds the window inside that event loop.
+//! Slint owns the event loop: the backend registers itself with
+//! `slint::android::init`, which is the supported `android_main` entry point
+//! for `android-activity` 0.6. The previous egui/eframe shell needed winit to
+//! build a window and then hand it to eframe; Slint's Android backend does that
+//! itself and skips a whole windowing stack on a phone.
 //!
 //! This also publishes the runtime handles the capture backend needs - the
 //! `JavaVM` and the `Activity` - before any recording can be requested.
 
 #![cfg(target_os = "android")]
 
-use eframe::egui;
-use jni::objects::JObject;
+use std::sync::{Arc, OnceLock};
+
 use jni::JavaVM;
 
 use crate::core::RecorderConfig;
@@ -19,9 +21,20 @@ use crate::platform::android::bridge;
 use crate::recorder::Recorder;
 use crate::tracker::EventReader;
 
+/// Handle to the runtime, so UI plumbing that needs to spawn a task can do so
+/// without owning the runtime.
+static RT: OnceLock<tokio::runtime::Handle> = OnceLock::new();
+
+pub fn rt_handle() -> Option<tokio::runtime::Handle> {
+    RT.get().cloned()
+}
+
 /// Entry point exported to the Android loader.
-#[no_mangle]
-pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
+///
+/// `#[unsafe(no_mangle)]` is required in edition 2021+ with the 2024 unsafe
+/// attributes; the symbol name is what `android.app.NativeActivity` looks up.
+#[unsafe(no_mangle)]
+pub fn android_main(app: slint::android::AndroidApp) {
     let rt = match tokio::runtime::Builder::new_multi_thread()
         .thread_name("tokio-rt")
         .worker_threads(2)
@@ -35,28 +48,31 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
             return;
         }
     };
+    let _ = RT.set(rt.handle().clone());
     let _rt_guard = rt.enter();
 
     // Publish the JVM and Activity so the capture thread can reach Java. Both
-    // pointers come from the running activity, which is why this happens here
-    // rather than in a JNI_OnLoad hook: nothing else knows the Activity.
-    unsafe {
-        let vm_ptr = app.vm_as_ptr() as *mut jni::sys::JavaVM;
-        if !vm_ptr.is_null() {
-            let vm = JavaVM::from_raw(vm_ptr);
-            let act_ptr = app.activity_as_ptr() as jni::sys::jobject;
-            match bridge::global_from_raw(&vm, act_ptr) {
+    // are only valid on this thread, so they have to be captured here.
+    match (app.vm_as_ptr(), app.activity_as_ptr()) {
+        (vm_ptr, activity_ptr) if !vm_ptr.is_null() && !activity_ptr.is_null() => {
+            let raw_vm = vm_ptr as *mut jni::sys::JavaVM;
+            // jni 0.22 returns the VM directly (it caches the global singleton)
+            // rather than a Result, so there is no error branch here.
+            let vm = unsafe { JavaVM::from_raw(raw_vm) };
+            match bridge::global_from_raw(&vm, activity_ptr as jni::sys::jobject) {
                 Ok(activity) => bridge::init(vm, activity),
-                Err(e) => eprintln!("[ANDROID] could not register activity: {e}"),
+                Err(e) => {
+                    eprintln!("[ANDROID] activity unavailable: {e}");
+                    return;
+                }
             }
-        } else {
-            eprintln!("[ANDROID] no JavaVM handle; capture will be unavailable");
+        }
+        _ => {
+            eprintln!("[ANDROID] missing JVM or activity handle");
+            return;
         }
     }
 
-    // The GSI token only authenticates the desktop game-state feed. Android has
-    // no such feed yet, but the reader needs a token to construct, so a
-    // per-install random one is used.
     let token = uuid::Uuid::new_v4().to_string();
     let reader: EventReader = match games::all(token) {
         Ok(r) => r,
@@ -80,42 +96,33 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
     let _ = &reader_handle;
 
     // Reuse the recorder's shared config so the UI and the engine never diverge.
-    let ui_bridge = crate::bridge::UiBridge::from_shared(recorder.shared_config(), Some(ui_sink));
+    let shared_config = recorder.shared_config();
+    let ui_bridge = crate::bridge::UiBridge::from_shared(shared_config.clone(), Some(ui_sink));
 
-    let options = eframe::NativeOptions {
-        // winit panics without this on Android.
-        android_app: Some(app),
-        viewport: egui::ViewportBuilder::default().with_title("Clotch"),
-        ..Default::default()
+    // The library root is whatever storage resolves to; the UI scans it and
+    // shows clips, including ones published to Movies/Clotch.
+    let clips_dir = ui_bridge.resolve_active_clips_dir();
+
+    if let Err(e) = slint::android::init(app) {
+        eprintln!("[ANDROID] Slint backend failed: {e}");
+        return;
+    }
+
+    let ui = match crate::ui_slint::AppUi::build(
+        Arc::new(ui_bridge),
+        shared_config,
+        clips_dir,
+        ui_events,
+    ) {
+        Ok(ui) => ui,
+        Err(e) => {
+            eprintln!("[ANDROID] UI failed to start: {e}");
+            return;
+        }
     };
 
-    if let Err(e) = eframe::run_native(
-        "Clotch",
-        options,
-        Box::new(move |cc| {
-            // The window already reports the display density as its native
-            // pixels-per-point, so egui's default zoom of 1.0 gives exactly
-            // Android's idea of a dp: a 1600 px / 381 dpi screen is 378 points
-            // wide and a control is as big as a finger expects.
-            //
-            // This used to call `set_pixels_per_point(density)` as well, which
-            // multiplied the density by itself (381 dpi became 5.67 ppp), so the
-            // window was treated as 158 points wide and every layout overflowed
-            // the right edge.
-            cc.egui_ctx.set_zoom_factor(1.0);
-            #[cfg(debug_assertions)]
-            eprintln!(
-                "[CLOTCH] density: metrics={:?} ppp={}",
-                bridge::display_metrics(),
-                cc.egui_ctx.pixels_per_point()
-            );
-
-            Ok(Box::new(crate::gui::ClotchGuiApp::new(
-                cc, ui_bridge, ui_events,
-            )))
-        }),
-    ) {
-        eprintln!("[ANDROID] eframe exited: {e}");
+    if let Err(e) = ui.run() {
+        eprintln!("[ANDROID] UI stopped: {e}");
     }
 
     cancel.cancel();
