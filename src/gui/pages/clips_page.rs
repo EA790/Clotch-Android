@@ -108,29 +108,49 @@ pub(crate) fn copy_clip_toast() -> &'static str {
     }
 }
 
-/// Point size for a bottom-nav label, reduced when the cell is too narrow.
-fn nav_label_size(label: &str, cell_w: f32, base: f32) -> f32 {
-    let chars = label.chars().count().max(1) as f32;
-    // Proportional text averages a little under half an em per character.
-    let needed = chars * 0.52 * base;
-    let usable = (cell_w - 10.0).max(24.0);
-    if needed <= usable {
-        base
-    } else {
-        (base * usable / needed).clamp(8.5, base)
-    }
+/// Width of a label at a given size, measured with the real font.
+fn nav_text_width(painter: &egui::Painter, text: &str, size: f32) -> f32 {
+    painter
+        .layout_no_wrap(
+            text.to_string(),
+            FontId::proportional(size),
+            egui::Color32::WHITE,
+        )
+        .size()
+        .x
 }
 
-/// Shortens a nav label until it fits, dropping letters and adding an ellipsis.
-fn fit_nav_label(label: &str, max_w: f32, size: f32) -> String {
-    let budget = ((max_w / (size * 0.52)).floor() as usize).max(3);
-    let chars: Vec<char> = label.chars().collect();
-    if chars.len() <= budget {
-        return label.to_string();
+/// Largest size, and if necessary shortest label, that fits a nav cell.
+///
+/// The previous version guessed "about half an em per character", which was
+/// wrong often enough that "Highlights" still ran into "Replays" on a phone.
+/// Measuring the actual galley is exact.
+fn fit_nav_label(painter: &egui::Painter, label: &str, cell_w: f32) -> (String, f32) {
+    const BASE: f32 = 12.0;
+    const MIN: f32 = 9.0;
+    let usable = (cell_w - 10.0).max(16.0);
+
+    if nav_text_width(painter, label, BASE) <= usable {
+        return (label.to_string(), BASE);
     }
-    let mut out: String = chars.into_iter().take(budget - 1).collect();
-    out.push('\u{2026}');
-    out
+
+    // Shrink before truncating: a smaller word stays readable, "Highl…" does
+    // not.
+    let base_w = nav_text_width(painter, label, BASE);
+    let scaled = (BASE * usable / base_w).clamp(MIN, BASE);
+    if nav_text_width(painter, label, scaled) <= usable {
+        return (label.to_string(), scaled);
+    }
+
+    let chars: Vec<char> = label.chars().collect();
+    for take in (1..chars.len()).rev() {
+        let mut candidate: String = chars.iter().take(take).collect();
+        candidate.push('\u{2026}');
+        if nav_text_width(painter, &candidate, MIN) <= usable {
+            return (candidate, MIN);
+        }
+    }
+    ("\u{2026}".to_string(), MIN)
 }
 
 impl ClotchGuiApp {
@@ -211,8 +231,7 @@ impl ClotchGuiApp {
                 // Five tabs across a phone leaves ~75 pt each, and "Highlights"
                 // is wider than that at 12 pt. Shrink to fit the cell, then
                 // ellipsize, so labels never overlap their neighbours.
-                let size = nav_label_size(label, cell_w, 12.0);
-                let fitted = fit_nav_label(label, cell_w - 8.0, size);
+                let (fitted, size) = fit_nav_label(ui.painter(), label, cell_w);
                 ui.painter().text(
                     Pos2::new(rect.center().x, label_y),
                     egui::Align2::CENTER_CENTER,
@@ -596,15 +615,19 @@ impl ClotchGuiApp {
         // "Clutches" needs about 90 pt; three cells on a 340 pt screen leaves
         // ~113 each but the value font eats the rest, so the narrowest phones
         // get two columns and the taller grid.
-        let per_row = if strip_w < 360.0 {
-            2
-        } else if strip_w < 520.0 {
+        // One per row on a phone: five numbers across 378 pt gave each cell
+        // ~75 pt, which clipped "Clutches" and made every column look cramped.
+        // Stacked, each label has the full width and the list reads like the
+        // stats it is. Narrow tablets get three, wide windows all five.
+        let per_row = if strip_w < 430.0 {
+            1
+        } else if strip_w < 620.0 {
             3
         } else {
             5
         };
         let rows = (self.cached_kpis.len() + per_row - 1) / per_row;
-        let cell_h = 58.0;
+        let cell_h = if per_row == 1 { 44.0 } else { 58.0 };
         let strip_h = cell_h * rows as f32;
         let (strip_rect, _) = ui.allocate_exact_size(Vec2::new(strip_w, strip_h), Sense::hover());
         ui.painter().rect_stroke(
@@ -633,20 +656,43 @@ impl ClotchGuiApp {
                 );
             }
             let pad = if strip_w < 520.0 { 10.0 } else { 16.0 };
-            ui.painter().text(
-                Pos2::new(cell.min.x + pad, cell.min.y + 21.0),
-                egui::Align2::LEFT_CENTER,
-                val_str.as_str(),
-                FontId::proportional(if strip_w < 520.0 { 17.0 } else { 22.0 }),
-                c.text,
-            );
-            ui.painter().text(
-                Pos2::new(cell.min.x + pad, cell.min.y + 42.0),
-                egui::Align2::LEFT_CENTER,
-                lbl_str.as_str(),
-                FontId::proportional(11.0),
-                c.text_3,
-            );
+            if per_row == 1 {
+                // One column: value on the left, label on the right of the same
+                // line, so five stats take five short rows instead of a tall
+                // stack of two-line cells.
+                let val_sz = 17.0;
+                ui.painter().text(
+                    Pos2::new(cell.min.x + pad, cell.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    val_str.as_str(),
+                    FontId::proportional(val_sz),
+                    c.text,
+                );
+                // Right-aligned label, sized to the longest so the column of
+                // labels lines up as a column.
+                ui.painter().text(
+                    Pos2::new(cell.max.x - pad, cell.center().y),
+                    egui::Align2::RIGHT_CENTER,
+                    lbl_str.as_str(),
+                    FontId::proportional(12.0),
+                    c.text_3,
+                );
+            } else {
+                ui.painter().text(
+                    Pos2::new(cell.min.x + pad, cell.min.y + 21.0),
+                    egui::Align2::LEFT_CENTER,
+                    val_str.as_str(),
+                    FontId::proportional(if strip_w < 520.0 { 17.0 } else { 22.0 }),
+                    c.text,
+                );
+                ui.painter().text(
+                    Pos2::new(cell.min.x + pad, cell.min.y + 42.0),
+                    egui::Align2::LEFT_CENTER,
+                    lbl_str.as_str(),
+                    FontId::proportional(11.0),
+                    c.text_3,
+                );
+            }
         }
 
         ui.add_space(20.0);
@@ -666,11 +712,17 @@ impl ClotchGuiApp {
                 self.active_clips_dir_label
             );
             ui.add_space(36.0);
-            ui.label(
-                RichText::new(empty_msg)
-                .size(13.5)
-                .color(c.text_3),
-            );
+            // Centred, and wrapped rather than truncated: the message contains
+            // an absolute Android path that is wider than a phone screen, so a
+            // single-line label ran off the right edge.
+            ui.vertical_centered(|ui| {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(empty_msg).size(13.5).color(c.text_3),
+                    )
+                    .wrap(),
+                );
+            });
             return;
         }
 

@@ -309,62 +309,49 @@ pub fn draw_setting_row<R>(
     hint: Option<&str>,
     c: ThemeColors,
     add_right: impl FnOnce(&mut egui::Ui) -> R,
-) {
-    // Below this width a 52/48 split leaves the label and its control fighting
-    // for the same pixels: "Where clips go" and its segmented buttons overlapped
-    // on a 378 pt phone. There the label goes on its own line and the control
-    // sits under it, using the full width.
-    let stacked = width < 430.0;
+) -> R {
+    // On a phone the label always sits above its control.
+    //
+    // Splitting the row in two columns put "Quality" and its dropdown in the
+    // same pixels: the label truncated to "Qualit" while the control started
+    // on top of it. Stacking also lets a long control such as the four-way
+    // period selector use the full width, and keeps every row the same shape.
+    if width < NARROW_BREAKPOINT {
+        let inner = ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            if !label.is_empty() {
+                ui.add(
+                    egui::Label::new(RichText::new(label).size(14.0).color(c.text))
+                        .truncate(),
+                );
+            }
+            if let Some(h) = hint {
+                ui.add(
+                    egui::Label::new(RichText::new(h).size(12.5).color(c.text_3))
+                        .truncate(),
+                );
+            }
+            // Space between the label block and the control, not inside it, so
+            // rows keep an even rhythm whether or not they carry a hint.
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                add_right(ui)
+            })
+            .inner
+        });
 
-    if stacked {
-        let label_h = if hint.is_some() { 30.0 } else { 24.0 };
-        let control_h = 40.0;
-        let (rect, _) = ui.allocate_exact_size(
-            Vec2::new(width, label_h + control_h + 6.0),
-            Sense::hover(),
-        );
-
-        let label_rect = Rect::from_min_max(
-            rect.min,
-            Pos2::new(rect.max.x, rect.min.y + label_h),
-        );
-        let control_rect = Rect::from_min_max(
-            Pos2::new(rect.min.x, rect.min.y + label_h + 6.0),
-            Pos2::new(rect.max.x, rect.min.y + label_h + 6.0 + control_h),
-        );
-
-        let mut label_ui = ui.new_child(
-            UiBuilder::new()
-                .max_rect(label_rect)
-                .layout(Layout::top_down(Align::Min)),
-        );
-        if !label.is_empty() {
-            label_ui.add(
-                egui::Label::new(RichText::new(label).size(14.0).color(c.text)).truncate(),
-            );
-        }
-        if let Some(h) = hint {
-            label_ui.add(
-                egui::Label::new(RichText::new(h).size(12.0).color(c.text_3)).truncate(),
-            );
-        }
-
-        let mut control_ui = ui.new_child(
-            UiBuilder::new()
-                .max_rect(control_rect)
-                .layout(Layout::left_to_right(Align::Center)),
-        );
-        control_ui.spacing_mut().item_spacing.x = 8.0;
-        add_right(&mut control_ui);
-
+        let rect = inner.response.rect;
+        ui.add_space(12.0);
         ui.painter().line_segment(
             [
-                Pos2::new(rect.min.x, rect.max.y),
-                Pos2::new(rect.max.x, rect.max.y),
+                Pos2::new(rect.min.x, rect.max.y + 11.0),
+                Pos2::new(rect.max.x, rect.max.y + 11.0),
             ],
             Stroke::new(1.0_f32, c.border),
         );
-        return;
+        ui.add_space(12.0);
+        return inner.inner;
     }
 
     let row_h = if hint.is_some() { 54.0 } else { 44.0 };
@@ -407,7 +394,7 @@ pub fn draw_setting_row<R>(
             .layout(Layout::right_to_left(Align::Center)),
     );
     right_ui.spacing_mut().item_spacing.x = 8.0;
-    add_right(&mut right_ui);
+    let out = add_right(&mut right_ui);
 
     ui.painter().line_segment(
         [
@@ -416,6 +403,8 @@ pub fn draw_setting_row<R>(
         ],
         Stroke::new(1.0_f32, c.border),
     );
+
+    out
 }
 
 pub fn draw_stem_row(
