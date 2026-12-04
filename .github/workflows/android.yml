@@ -10,7 +10,11 @@ name: Build Android APK
 
 on:
   push:
-    branches: [main]
+    # Feature branches that are ready to install on a phone build too. The
+    # point of this workflow is an APK someone can sideload, and a branch that
+    # is being tested is exactly that; leaving it out meant pushes produced no
+    # artifact at all. `pull_request` below covers the rest.
+    branches: [main, android-native-ui]
   pull_request:
   workflow_dispatch:
 
