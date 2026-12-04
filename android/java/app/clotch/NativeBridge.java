@@ -47,4 +47,16 @@ final class NativeBridge {
 
     /** Deletes a clip and its thumbnail. Returns a JSON result. */
     static native String nativeDeleteClip(String path, String thumb);
+
+    /**
+     * What Discord would show, plus whether a handshake is live.
+     *
+     * <p>Returns {@code {enabled, connected, game, line}}. The UI renders
+     * {@code line} so a failed connection is visible in the app instead of
+     * silently doing nothing.
+     */
+    static native String nativeDiscordStatus();
+
+    /** Re-tries the presence handshake. Returns the same shape as above. */
+    static native String nativeDiscordReconnect();
 }

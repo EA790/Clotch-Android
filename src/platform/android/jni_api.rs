@@ -2,17 +2,15 @@
 //!
 //! Android's UI is Java (see `android/java/app/clotch`), so the platform boundary
 //! flipped: instead of the Rust UI calling Java helpers, Java calls Rust for
-//! clips, settings and stats. This module is that boundary and nothing more — it
-//! owns no UI state and does no drawing.
+//! clips, settings, stats and Discord presence. This module is that boundary and
+//! nothing more - it owns no UI state and does no drawing.
 //!
 //! ## Shape of the API
 //!
 //! Everything degrades to a string, because crossing JNI with complex types
 //! costs more than it saves. Clips and stats are JSON produced by the same
 //! `serde` types the desktop build uses, so the two front ends cannot disagree
-//! about what a clip or a stat is. Settings are read as a JSON object and
-//! written through [`UiBridge::apply_setting_by_path`], the single validated
-//! setter the desktop settings page already uses.
+//! about what a clip or a stat is.
 //!
 //! Errors return a JSON object with an `error` field rather than throwing:
 //! a settings typo should show a toast, not kill the activity.
@@ -21,16 +19,22 @@
 //!
 //! Java calls `nativeInit` from `Application.onCreate` with the directory the
 //! linker unpacked `libheavi.so` into. The engine is built there and published
-//! in [`CORE`]; every later call runs on a JVM-attached thread and only reads
-//! that handle.
-
+//! in [`CORE`]; every later call only reads that handle.
+//!
+//! ## Why `EnvUnowned`
+//!
+//! jni 0.22 splits the JNI environment into `EnvUnowned`, which is what an
+//! exported function actually receives, and `Env`, which is what the API takes.
+//! Declaring a parameter as `Env` makes the crate read the incoming pointer as
+//! its own struct, and the first call aborts on a misaligned-pointer panic.
 #![cfg(target_os = "android")]
 
 use std::sync::{Arc, OnceLock};
 
 use jni::objects::{JClass, JObject, JString};
 use jni::sys::{jboolean, jint};
-use jni::{jni_sig, jni_str, Env};
+use jni::errors::ThrowRuntimeExAndDefault;
+use jni::EnvUnowned;
 use serde_json::json;
 
 use crate::bridge::UiBridge;
@@ -46,6 +50,8 @@ struct Core {
     /// Kept alive for the process lifetime: the reader thread feeds the engine
     /// and writes metadata, so dropping the handle would stop recording.
     _reader: tokio::task::JoinHandle<()>,
+    /// Kept alive so presence keeps running; dropping the handle cancels it.
+    _discord: crate::integrations::discord::DiscordPresenceHandle,
     _rt: tokio::runtime::Runtime,
     _recorder: Recorder,
 }
@@ -57,7 +63,7 @@ fn core() -> Option<&'static Core> {
 }
 
 /// Copies `s` into a Java string. `null` on failure, which Java reads as "".
-fn to_java(env: &mut Env<'_>, s: &str) -> jni::sys::jstring {
+fn to_java(env: &mut jni::Env<'_>, s: &str) -> jni::sys::jstring {
     match env.new_string(s) {
         Ok(js) => js.into_raw(),
         Err(_) => std::ptr::null_mut(),
@@ -65,7 +71,7 @@ fn to_java(env: &mut Env<'_>, s: &str) -> jni::sys::jstring {
 }
 
 /// Reads a Java string argument, treating `null` as empty.
-fn from_java(env: &mut Env<'_>, s: &JString<'_>) -> String {
+fn from_java(env: &mut jni::Env<'_>, s: &JString<'_>) -> String {
     env.get_string(s)
         .ok()
         .map(|chars| chars.into())
@@ -74,9 +80,8 @@ fn from_java(env: &mut Env<'_>, s: &JString<'_>) -> String {
 
 /// Registers the JVM as soon as the library is loaded.
 ///
-/// `JNI_OnLoad` runs before any Activity exists, which is exactly what capture
-/// needs: it lets Java reach Rust even if the Rust side never saw an
-/// `android_main` (there is none any more, the APK has no NativeActivity).
+/// `JNI_OnLoad` runs before any Activity exists, which is what capture needs:
+/// the projection code can reach Java without a Rust UI owning the process.
 #[unsafe(no_mangle)]
 pub extern "system" fn JNI_OnLoad(
     vm: *mut jni::sys::JavaVM,
@@ -93,30 +98,28 @@ pub extern "system" fn JNI_OnLoad(
 
 /// Builds the engine. Called once, from `Application.onCreate`.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_clotch_NativeBridge_nativeInit(
-    mut env: Env<'_>,
-    _class: JClass<'_>,
-    native_lib_dir: JString<'_>,
+pub extern "system" fn Java_app_clotch_NativeBridge_nativeInit<'caller>(
+    mut unowned: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    native_lib_dir: JString<'caller>,
 ) {
-    let lib_dir = from_java(&mut env, &native_lib_dir);
-    let _ = init_core(lib_dir);
+    unowned
+        .with_env(|env| -> jni::errors::Result<()> {
+            let lib_dir = from_java(env, &native_lib_dir);
+            if let Err(e) = init_core(lib_dir) {
+                // A failed init still leaves the UI usable and empty; reporting
+                // it here is better than aborting the process.
+                eprintln!("[clotch] engine init failed: {e}");
+            }
+            Ok(())
+        })
+        .resolve_with::<jni::errors::LogContextErrorAndDefault, _>(|| "nativeInit".to_string());
 }
 
 /// Starts the runtime, event reader and recorder.
-///
-/// Split out so it can be unit-reasoned about: the JNI wrapper above only
-/// converts types.
-fn init_core(native_lib_dir: String) -> Result<(), String> {
+fn init_core(_native_lib_dir: String) -> Result<(), String> {
     if CORE.get().is_some() {
         return Ok(());
-    }
-    unsafe {
-        // Loading a library that depends on libc++_shared from Java does not put
-        // that library's directory on the linker's search path for *subsequent*
-        // dlopen calls, so point the loader at the unpacked directory first.
-        if !native_lib_dir.is_empty() {
-            std::env::set_var("LD_LIBRARY_PATH", format!("{native_lib_dir}:{}", std::env::var("LD_LIBRARY_PATH").unwrap_or_default()));
-        }
     }
 
     let rt = tokio::runtime::Builder::new_multi_thread()
@@ -134,13 +137,19 @@ fn init_core(native_lib_dir: String) -> Result<(), String> {
     let engine_sink = reader.sink("system", "engine");
     let ui_sink = reader.sink("system", "gui");
 
+    // Presence is started here, not in a UI: Discord keeps one connection per
+    // process, and starting it from the Activity would re-handshake on every
+    // rotation.
+    let discord_rx = reader.subscribe();
+    let discord_cfg = crate::integrations::discord::DiscordConfig::from_env_and_file();
+    let discord = crate::integrations::discord::start_discord_presence(discord_rx, discord_cfg);
+
     let cfg = RecorderConfig::load();
     let recorder = Recorder::with_sink(cfg, engine_events, engine_sink);
     let config = recorder.shared_config();
     let ui_bridge = UiBridge::from_shared(config.clone(), Some(ui_sink));
 
-    // Cancellation only matters at shutdown, which the process handles itself,
-    // so the token is parked for the lifetime of the app.
+    // Cancellation only matters at shutdown, which the process handles itself.
     let cancel = tokio_util::sync::CancellationToken::new();
     std::mem::forget(cancel.clone());
     let reader_handle = reader.spawn(cancel);
@@ -149,13 +158,14 @@ fn init_core(native_lib_dir: String) -> Result<(), String> {
         bridge: Arc::new(ui_bridge),
         config,
         _reader: reader_handle,
+        _discord: discord,
         _rt: rt,
         _recorder: recorder,
     });
     Ok(())
 }
 
-/// One clip in the shape `ClipsAdapter` expects.
+/// One clip in the shape `MainActivity`'s list expects.
 fn clip_json(item: &crate::clips::ClipItem) -> serde_json::Value {
     json!({
         "id": item.id,
@@ -167,105 +177,121 @@ fn clip_json(item: &crate::clips::ClipItem) -> serde_json::Value {
         "kills": item.kills,
         "favorite": item.favorite,
         "hasAudio": item.has_separate_stems,
+        // Both paths are sent, because the player needs the video and the list
+        // needs to be able to delete its thumbnail alongside it.
+        "path": item.file_path.to_string_lossy(),
         "thumb": item.thumb_path.to_string_lossy(),
+        "pending": item.is_pending,
     })
 }
 
 /// All clips currently in the library, newest first.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_clotch_NativeBridge_nativeClipsJson(
-    mut env: Env<'_>,
-    _class: JClass<'_>,
+pub extern "system" fn Java_app_clotch_NativeBridge_nativeClipsJson<'caller>(
+    mut unowned: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
 ) -> jni::sys::jstring {
-    let body = match core() {
-        Some(core) => {
-            let dir = core.bridge.resolve_active_clips_dir();
-            let clips = crate::clips::library::scan_clips_directory_worker(&dir);
-            let rows: Vec<_> = clips.iter().map(clip_json).collect();
-            serde_json::to_string(&rows).unwrap_or_else(|_| "[]".to_string())
-        }
-        None => "[]".to_string(),
-    };
-    to_java(&mut env, &body)
+    unowned
+        .with_env(|env| -> jni::errors::Result<jni::sys::jstring> {
+            let body = match core() {
+                Some(core) => {
+                    let dir = core.bridge.resolve_active_clips_dir();
+                    let clips = crate::clips::library::scan_clips_directory_worker(&dir);
+                    let rows: Vec<_> = clips.iter().map(clip_json).collect();
+                    serde_json::to_string(&rows).unwrap_or_else(|_| "[]".to_string())
+                }
+                None => "[]".to_string(),
+            };
+            Ok(to_java(env, &body))
+        })
+        .resolve_with::<jni::errors::LogContextErrorAndDefault, _>(|| "native call failed".to_string())
 }
 
 /// Where finished recordings are kept, for the Settings row.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_clotch_NativeBridge_nativeClipsDir(
-    mut env: Env<'_>,
-    _class: JClass<'_>,
+pub extern "system" fn Java_app_clotch_NativeBridge_nativeClipsDir<'caller>(
+    mut unowned: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
 ) -> jni::sys::jstring {
-    let dir = core()
-        .map(|c| c.bridge.resolve_active_clips_dir())
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_default();
-    to_java(&mut env, &dir)
+    unowned
+        .with_env(|env| -> jni::errors::Result<jni::sys::jstring> {
+            let dir = core()
+                .map(|c| c.bridge.resolve_active_clips_dir())
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_default();
+            Ok(to_java(env, &dir))
+        })
+        .resolve_with::<jni::errors::LogContextErrorAndDefault, _>(|| "native call failed".to_string())
 }
 
 /// Library summary for the Stats tab.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_clotch_NativeBridge_nativeStatsJson(
-    mut env: Env<'_>,
-    _class: JClass<'_>,
+pub extern "system" fn Java_app_clotch_NativeBridge_nativeStatsJson<'caller>(
+    mut unowned: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
     days: jint,
 ) -> jni::sys::jstring {
-    let days = days.max(1) as u32;
-    let body = match core() {
-        Some(core) => {
-            let summary = core.bridge.query_local_stats_summary(days, None);
-            let clips = core.bridge.resolve_active_clips_dir();
-            let clip_count = crate::clips::library::scan_clips_directory_worker(&clips).len();
-            let mut games: Vec<_> = summary
-                .per_game
-                .values()
-                .filter(|g| g.matches_played > 0)
-                .map(|g| {
+    unowned
+        .with_env(|env| -> jni::errors::Result<jni::sys::jstring> {
+            let days = days.max(1) as u32;
+            let body = match core() {
+                Some(core) => {
+                    let summary = core.bridge.query_local_stats_summary(days, None);
+                    let dir = core.bridge.resolve_active_clips_dir();
+                    let clip_count = crate::clips::library::scan_clips_directory_worker(&dir).len();
+                    let mut games: Vec<_> = summary
+                        .per_game
+                        .values()
+                        .filter(|g| g.matches_played > 0)
+                        .map(|g| {
+                            json!({
+                                "name": g.game,
+                                "matches": g.matches_played,
+                                "kills": g.kills,
+                                "deaths": g.deaths,
+                                "winRate": g.win_rate_pct,
+                            })
+                        })
+                        .collect();
+                    games.sort_by(|a, b| b["matches"].as_u64().cmp(&a["matches"].as_u64()));
                     json!({
-                        "name": g.game,
-                        "matches": g.matches_played,
-                        "kills": g.kills,
-                        "deaths": g.deaths,
-                        "winRate": g.win_rate_pct,
+                        "matches": summary.total_matches,
+                        "wins": summary.wins,
+                        "losses": summary.losses,
+                        "kills": summary.total_kills,
+                        "deaths": summary.total_deaths,
+                        "kd": summary.overall_kd,
+                        "winRate": summary.win_rate_pct,
+                        "clips": clip_count,
+                        "games": games,
                     })
-                })
-                .collect();
-            games.sort_by(|a, b| {
-                b["matches"]
-                    .as_u64()
-                    .cmp(&a["matches"].as_u64())
-            });
-            json!({
-                "matches": summary.total_matches,
-                "wins": summary.wins,
-                "losses": summary.losses,
-                "kills": summary.total_kills,
-                "deaths": summary.total_deaths,
-                "kd": summary.overall_kd,
-                "winRate": summary.win_rate_pct,
-                "clips": clip_count,
-                "games": games,
-            })
-            .to_string()
-        }
-        None => json!({ "matches": 0, "wins": 0, "losses": 0, "kills": 0,
-                        "deaths": 0, "kd": 0.0, "winRate": 0.0, "clips": 0,
-                        "games": [] })
-            .to_string(),
-    };
-    to_java(&mut env, &body)
+                    .to_string()
+                }
+                None => json!({ "matches": 0, "wins": 0, "losses": 0, "kills": 0,
+                                "deaths": 0, "kd": 0.0, "winRate": 0.0, "clips": 0,
+                                "games": [] })
+                .to_string(),
+            };
+            Ok(to_java(env, &body))
+        })
+        .resolve_with::<jni::errors::LogContextErrorAndDefault, _>(|| "native call failed".to_string())
 }
 
 /// Current settings, as the flat object the Settings tab renders.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_clotch_NativeBridge_nativeSettingsJson(
-    mut env: Env<'_>,
-    _class: JClass<'_>,
+pub extern "system" fn Java_app_clotch_NativeBridge_nativeSettingsJson<'caller>(
+    mut unowned: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
 ) -> jni::sys::jstring {
-    let body = match core() {
-        Some(core) => settings_json(core),
-        None => "{}".to_string(),
-    };
-    to_java(&mut env, &body)
+    unowned
+        .with_env(|env| -> jni::errors::Result<jni::sys::jstring> {
+            let body = match core() {
+                Some(core) => settings_json(core),
+                None => "{}".to_string(),
+            };
+            Ok(to_java(env, &body))
+        })
+        .resolve_with::<jni::errors::LogContextErrorAndDefault, _>(|| "native call failed".to_string())
 }
 
 fn settings_json(core: &Core) -> String {
@@ -291,69 +317,55 @@ fn settings_json(core: &Core) -> String {
 
 /// Applies one setting. Returns `{"ok":true}` or `{"error":"..."}`.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_clotch_NativeBridge_nativeSetSetting(
-    mut env: Env<'_>,
-    _class: JClass<'_>,
-    path: JString<'_>,
-    value: JString<'_>,
+pub extern "system" fn Java_app_clotch_NativeBridge_nativeSetSetting<'caller>(
+    mut unowned: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    path: JString<'caller>,
+    value: JString<'caller>,
 ) -> jni::sys::jstring {
-    let path = from_java(&mut env, &path);
-    let value = from_java(&mut env, &value);
-    let body = match core() {
-        None => json!({ "error": "engine not started" }).to_string(),
-        Some(core) => match apply_setting(core, &path, &value) {
-            Ok(()) => json!({ "ok": true }).to_string(),
-            Err(e) => json!({ "error": e }).to_string(),
-        },
-    };
-    to_java(&mut env, &body)
+    unowned
+        .with_env(|env| -> jni::errors::Result<jni::sys::jstring> {
+            let path = from_java(env, &path);
+            let value = from_java(env, &value);
+            let body = match core() {
+                None => json!({ "error": "engine not started" }).to_string(),
+                Some(core) => match apply_setting(core, &path, &value) {
+                    Ok(()) => json!({ "ok": true }).to_string(),
+                    Err(e) => json!({ "error": e }).to_string(),
+                },
+            };
+            Ok(to_java(env, &body))
+        })
+        .resolve_with::<jni::errors::LogContextErrorAndDefault, _>(|| "native call failed".to_string())
 }
 
 /// A narrow, explicit set of settings rather than a free-form path.
 ///
 /// `apply_setting_by_path` exists for scripts and accepts several aliases per
-/// setting; passing raw UI values straight through it would mean the phone's
-/// controls are only as correct as its spellings. Each arm here reads like the
-/// row it came from, and unsupported names fail loudly.
+/// setting; passing raw UI values through it would make the phone's controls
+/// only as correct as its spellings. Each arm here reads like the row it came
+/// from, and unknown names fail loudly.
 fn apply_setting(core: &Core, path: &str, value: &str) -> Result<(), String> {
+    let save = |mutate: &dyn Fn(&mut RecorderConfig)| {
+        core.bridge
+            .update_and_save_config(|c| mutate(c))
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    };
     match path {
-        "quality" => core
-            .bridge
-            .update_and_save_config(|c| {
-                if let Some(q) = crate::recorder::Quality::parse_str(value) {
-                    c.quality = q;
-                }
-            })
-            .map(|_| ())
-            .map_err(|e| e.to_string()),
-        "fps" => core
-            .bridge
-            .update_and_save_config(|c| c.fps = crate::recorder::Fps::from_u32(value.parse().unwrap_or(60)))
-            .map(|_| ())
-            .map_err(|e| e.to_string()),
-        "audio" => core
-            .bridge
-            .update_and_save_config(|c| c.audio = audio_mode(value))
-            .map(|_| ())
-            .map_err(|e| e.to_string()),
-        "bufferMins" => core
-            .bridge
-            .update_and_save_config(|c| {
-                let mins: u64 = value.parse().unwrap_or(2).clamp(1, 30);
-                c.buffer_duration_secs = mins * 60;
-            })
-            .map(|_| ())
-            .map_err(|e| e.to_string()),
-        "micMuted" => core
-            .bridge
-            .update_and_save_config(|c| c.mic_muted = parse_bool(value))
-            .map(|_| ())
-            .map_err(|e| e.to_string()),
-        "separateAudio" => core
-            .bridge
-            .update_and_save_config(|c| c.separate_audio_tracks = parse_bool(value))
-            .map(|_| ())
-            .map_err(|e| e.to_string()),
+        "quality" => save(&|c| {
+            if let Some(q) = crate::recorder::Quality::parse_str(value) {
+                c.quality = q;
+            }
+        }),
+        "fps" => save(&|c| c.fps = crate::recorder::Fps::from_u32(value.parse().unwrap_or(60))),
+        "audio" => save(&|c| c.audio = audio_mode(value)),
+        "bufferMins" => save(&|c| {
+            let mins: u64 = value.parse().unwrap_or(2).clamp(1, 30);
+            c.buffer_duration_secs = mins * 60;
+        }),
+        "micMuted" => save(&|c| c.mic_muted = parse_bool(value)),
+        "separateAudio" => save(&|c| c.separate_audio_tracks = parse_bool(value)),
         "autoDetect" => core
             .bridge
             .set_auto_clip_visual_detection(parse_bool(value))
@@ -364,13 +376,9 @@ fn apply_setting(core: &Core, path: &str, value: &str) -> Result<(), String> {
             .set_discord_rpc_enabled(parse_bool(value))
             .map(|_| ())
             .map_err(|e| e.to_string()),
-        "publishFolder" => core
-            .bridge
-            .update_and_save_config(|c| {
-                c.storage.publish_folder = value.trim().trim_matches('/').to_string()
-            })
-            .map(|_| ())
-            .map_err(|e| e.to_string()),
+        "publishFolder" => save(&|c| {
+            c.storage.publish_folder = value.trim().trim_matches('/').to_string()
+        }),
         "dark" => core
             .bridge
             .set_appearance_mode(if parse_bool(value) { "dark" } else { "light" })
@@ -416,9 +424,9 @@ fn quality_label(cfg: &RecorderConfig) -> &'static str {
 
 /// "Save clip": asks the engine for the replay buffer around now.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_clotch_NativeBridge_nativeSaveReplay(
-    _env: Env<'_>,
-    _class: JClass<'_>,
+pub extern "system" fn Java_app_clotch_NativeBridge_nativeSaveReplay<'caller>(
+    _unowned: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
 ) {
     if let Some(core) = core() {
         core.bridge.trigger_save_replay();
@@ -427,9 +435,9 @@ pub extern "system" fn Java_app_clotch_NativeBridge_nativeSaveReplay(
 
 /// Toggles mic mute, returning the new state so the switch can settle.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_clotch_NativeBridge_nativeToggleMic(
-    _env: Env<'_>,
-    _class: JClass<'_>,
+pub extern "system" fn Java_app_clotch_NativeBridge_nativeToggleMic<'caller>(
+    _unowned: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
 ) -> jboolean {
     match core() {
         Some(core) => {
@@ -442,42 +450,43 @@ pub extern "system" fn Java_app_clotch_NativeBridge_nativeToggleMic(
 
 /// Deletes a clip and its thumbnail. Returns `{"ok":true}` or an error.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_clotch_NativeBridge_nativeDeleteClip(
-    mut env: Env<'_>,
-    _class: JClass<'_>,
-    path: JString<'_>,
-    thumb: JString<'_>,
+pub extern "system" fn Java_app_clotch_NativeBridge_nativeDeleteClip<'caller>(
+    mut unowned: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    path: JString<'caller>,
+    thumb: JString<'caller>,
 ) -> jni::sys::jstring {
-    let path = from_java(&mut env, &path);
-    let thumb = from_java(&mut env, &thumb);
-    let body = match core() {
-        None => json!({ "error": "engine not started" }).to_string(),
-        Some(core) => {
-            let video = std::path::PathBuf::from(&path);
-            let thumb = if thumb.is_empty() {
-                None
-            } else {
-                Some(std::path::Path::new(&thumb))
+    unowned
+        .with_env(|env| -> jni::errors::Result<jni::sys::jstring> {
+            let path = from_java(env, &path);
+            let thumb = from_java(env, &thumb);
+            let body = match core() {
+                None => json!({ "error": "engine not started" }).to_string(),
+                Some(core) => {
+                    let video = std::path::PathBuf::from(&path);
+                    let thumb = if thumb.is_empty() {
+                        None
+                    } else {
+                        Some(std::path::Path::new(&thumb))
+                    };
+                    match core.bridge.trash_clip(&video, thumb) {
+                        Ok(()) => json!({ "ok": true }).to_string(),
+                        Err(e) => json!({ "error": e }).to_string(),
+                    }
+                }
             };
-            match core.bridge.trash_clip(&video, thumb) {
-                Ok(()) => json!({ "ok": true }).to_string(),
-                Err(e) => json!({ "error": e }).to_string(),
-            }
-        }
-    };
-    to_java(&mut env, &body)
+            Ok(to_java(env, &body))
+        })
+        .resolve_with::<jni::errors::LogContextErrorAndDefault, _>(|| "native call failed".to_string())
 }
 
 /// Lets Java hand the Activity over once it exists, for the calls that need
 /// one (starting the projection dialog, playing a clip).
-///
-/// The `JObject` is a local reference owned by the caller's frame, so it is
-/// promoted to a global before being stored.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_clotch_NativeBridge_nativeAttachActivity(
-    _env: Env<'_>,
-    _class: JClass<'_>,
-    activity: JObject<'_>,
+pub extern "system" fn Java_app_clotch_NativeBridge_nativeAttachActivity<'caller>(
+    _unowned: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    activity: JObject<'caller>,
 ) -> jboolean {
     let Some(vm) = bridge::vm_handle() else {
         return false;
@@ -491,3 +500,68 @@ pub extern "system" fn Java_app_clotch_NativeBridge_nativeAttachActivity(
     }
 }
 
+// ------------------------------------------------------------------- discord
+
+/// One line of presence, plus whether it is live.
+///
+/// The UI cannot ask Discord directly: the client speaks over a local socket
+/// that only the desktop build can reach, and the Android app runs the same
+/// presence client over `ipc-local`. So the app reports what it *would* show and
+/// whether a handshake has succeeded, and the Settings row renders both.
+fn presence_json() -> serde_json::Value {
+    use crate::integrations::discord;
+
+    let enabled = discord::is_discord_rpc_enabled();
+    let connected = discord::is_discord_rpc_active();
+    let game = core()
+        .and_then(|c| c.bridge.query_live_game_state())
+        .map(|s| s.active_game)
+        .filter(|g| !g.trim().is_empty());
+
+    json!({
+        "enabled": enabled,
+        "connected": connected,
+        "game": game,
+        // The share text is what "Share status" puts on the clipboard when the
+        // handshake never happens, so it has to be readable on its own.
+        "line": match &game {
+            Some(g) if enabled => format!("Playing {g}"),
+            Some(g) => format!("Playing {g} (presence off)"),
+            None if enabled => "Clotch is running, waiting for a game".to_string(),
+            None => "Presence is off".to_string(),
+        },
+    })
+}
+
+/// Presence state for the Settings card and the in-app status row.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_clotch_NativeBridge_nativeDiscordStatus<'caller>(
+    mut unowned: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+) -> jni::sys::jstring {
+    unowned
+        .with_env(|env| -> jni::errors::Result<jni::sys::jstring> {
+            Ok(to_java(env, &presence_json().to_string()))
+        })
+        .resolve_with::<jni::errors::LogContextErrorAndDefault, _>(|| "native call failed".to_string())
+}
+
+/// Re-tries the presence handshake now, so a user can recover without a restart.
+///
+/// Returns the same shape as `nativeDiscordStatus`. The retry is deliberately
+/// cheap: it only flips the connection attempt, it does not restart the app or
+/// the recorder.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_clotch_NativeBridge_nativeDiscordReconnect<'caller>(
+    mut unowned: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+) -> jni::sys::jstring {
+    unowned
+        .with_env(|env| -> jni::errors::Result<jni::sys::jstring> {
+            // The presence worker owns its socket, so the only supported retry
+            // is to re-assert the enabled flag it re-reads on its next loop.
+            crate::integrations::discord::set_discord_rpc_enabled(true);
+            Ok(to_java(env, &presence_json().to_string()))
+        })
+        .resolve_with::<jni::errors::LogContextErrorAndDefault, _>(|| "native call failed".to_string())
+}

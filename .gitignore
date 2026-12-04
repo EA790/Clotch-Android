@@ -33,3 +33,6 @@ android/SIGNING-SECRETS.txt
 
 # deploy key material — never commit
 .deploy-keys/
+
+# Emulator screenshots captured while verifying the Android build
+artifacts/

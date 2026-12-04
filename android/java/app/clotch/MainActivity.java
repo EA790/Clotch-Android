@@ -183,7 +183,8 @@ public class MainActivity extends Activity {
         list.setOrientation(LinearLayout.VERTICAL);
         int pad = Theme.dp(this, 12);
         list.setPadding(pad, pad, pad, pad);
-        scroll.addView(list);
+        scroll.addView(list, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         content.addView(scroll);
         refreshClips(true);
     }
@@ -322,7 +323,11 @@ public class MainActivity extends Activity {
         col.setOrientation(LinearLayout.VERTICAL);
         int pad = Theme.dp(this, 14);
         col.setPadding(pad, pad, pad, pad);
-        scroll.addView(col);
+        // Wrap-content height matters: with MATCH_PARENT the column is
+        // stretched to the viewport and rows past the fold are clipped with
+        // nothing to scroll, so the Settings screen silently lost its tail.
+        scroll.addView(col, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         content.addView(scroll);
 
         JSONObject s;
@@ -413,7 +418,11 @@ public class MainActivity extends Activity {
         col.setOrientation(LinearLayout.VERTICAL);
         int pad = Theme.dp(this, 14);
         col.setPadding(pad, pad, pad, Theme.dp(this, 28));
-        scroll.addView(col);
+        // Wrap-content height matters: with MATCH_PARENT the column is
+        // stretched to the viewport and rows past the fold are clipped with
+        // nothing to scroll, so the Settings screen silently lost its tail.
+        scroll.addView(col, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         content.addView(scroll);
 
         JSONObject s;
@@ -447,6 +456,7 @@ public class MainActivity extends Activity {
         col.addView(theme.section(this, "Discord"));
         col.addView(toggleRow("Show status on Discord", "discord",
                 s.optBoolean("discord")));
+        col.addView(discordStatusRow());
 
         col.addView(theme.section(this, "Appearance"));
         col.addView(toggleRow("Dark theme", "dark", theme.dark));
@@ -536,6 +546,102 @@ public class MainActivity extends Activity {
         v.setMaxLines(1);
         v.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         row.addView(v);
+        return row;
+    }
+
+    /**
+     * The in-app presence readout.
+     *
+     * <p>Discord presence is a socket the app opens outward; when it cannot
+     * connect there is nothing on Discord to look at, so the app has to say so
+     * itself. This row shows either the live state or why it failed, and
+     * "Share" puts the same line on the clipboard so the user can send it to
+     * whoever needs to see it.
+     */
+    private View discordStatusRow() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(0, Theme.dp(this, 6), 0, Theme.dp(this, 6));
+
+        final JSONObject status;
+        try {
+            status = new JSONObject(NativeBridge.nativeDiscordStatus());
+        } catch (Exception e) {
+            return row;
+        }
+
+        boolean connected = status.optBoolean("connected");
+        boolean enabled = status.optBoolean("enabled", true);
+        String line = status.optString("line", "");
+
+        if (!enabled) {
+            // Off by choice is not a failure, so it gets no alarm colour.
+            row.addView(theme.label(this, "Presence is off", 12, theme.text3));
+            return row;
+        }
+
+        TextView state = theme.label(this, connected ? "● " + line : "○ " + line,
+                12, connected ? theme.success : theme.text3);
+        state.setMaxLines(2);
+        row.addView(state);
+
+        if (!connected) {
+            TextView why = theme.label(this,
+                    "Discord isn't reachable from this phone yet.", 11, theme.text3);
+            why.setPadding(0, Theme.dp(this, 2), 0, Theme.dp(this, 6));
+            row.addView(why);
+
+            HorizontalScrollView h = new HorizontalScrollView(this);
+            h.setHorizontalScrollBarEnabled(false);
+            LinearLayout actions = new LinearLayout(this);
+            actions.setOrientation(LinearLayout.HORIZONTAL);
+
+            TextView retry = theme.pill(this, "Retry", false);
+            retry.setOnClickListener(v -> {
+                try {
+                    JSONObject after = new JSONObject(NativeBridge.nativeDiscordReconnect());
+                    if (after.optBoolean("connected")) {
+                        toast("Discord connected");
+                    } else {
+                        toast("Still not connected");
+                    }
+                } catch (Exception e) {
+                    toast("Could not reach Discord");
+                }
+                showTab(2);
+            });
+            actions.addView(retry);
+
+            TextView share = theme.pill(this, "Share status", false);
+            share.setOnClickListener(v -> {
+                String text = status.optString("line", "Clotch presence unavailable")
+                        + " — Discord not connected in Clotch for Android";
+                android.content.ClipboardManager cm =
+                        (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("Clotch status", text));
+                    toast("Status copied");
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.setMargins(Theme.dp(this, 6), 0, 0, 0);
+            actions.addView(share, lp);
+
+            h.addView(actions);
+            row.addView(h);
+
+            row.setOnClickListener(v -> {
+                // Also offer the system share sheet: some users would rather
+                // send the text straight to a friend than paste it themselves.
+                Intent send = new Intent(Intent.ACTION_SEND);
+                send.setType("text/plain");
+                send.putExtra(Intent.EXTRA_TEXT,
+                        status.optString("line") + " — Discord not connected in Clotch");
+                startActivity(Intent.createChooser(send, "Share Clotch status"));
+            });
+        }
+
         return row;
     }
 
