@@ -6,8 +6,8 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 pub mod audio;
-#[cfg(target_os = "android")]
-pub mod android_entry;
+// Android has no binary entry point: the APK loads libheavi.so and drives it
+// through JNI from Java (see src/platform/android/jni_api.rs).
 pub mod bridge;
 pub mod clips;
 pub mod core;

@@ -1,0 +1,579 @@
+package app.clotch;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Switch;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/**
+ * Clotch on a phone.
+ *
+ * <p>Three tabs over one engine: Clips (the library), Stats, Settings. The
+ * record button is always at the bottom because it is the reason the app is on
+ * the phone at all.
+ *
+ * <p>This is deliberately plain Android views rather than Compose: the APK is
+ * built with javac + aapt2 and no Gradle, and Compose would mean migrating the
+ * whole build. Views with a small helper in {@link Theme} keep that intact and
+ * start faster than inflating a framework would.
+ *
+ * <p>Data comes from {@link NativeBridge} as JSON. Every screen re-reads on
+ * show rather than caching, so a clip saved in the background appears the next
+ * time the tab is opened.
+ */
+public class MainActivity extends Activity {
+
+    private Theme theme;
+    private int tab = 0;
+
+    private LinearLayout root;
+    private LinearLayout content;
+    private TextView title;
+    private TextView recordButton;
+    private LinearLayout tabBar;
+
+    private final Handler poller = new Handler(Looper.getMainLooper());
+    private final Runnable pollTask = new Runnable() {
+        @Override
+        public void run() {
+            if (tab == 0) refreshClips(false);
+            poller.postDelayed(this, 4000);
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        theme = Theme.of(true);
+        NativeBridge.nativeAttachActivity(this);
+
+        View layout = buildShell();
+        setContentView(layout);
+        readTheme();
+        showTab(0);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (NativeBridge.nativeAttachActivity(this)) readTheme();
+        poller.postDelayed(pollTask, 1500);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == CaptureRequest.REQUEST_CODE) {
+            CaptureRequest.deliver(resultCode, data);
+            return;
+        }
+        super.onActivityResult(requestCode, resultCode, data);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        poller.removeCallbacks(pollTask);
+    }
+
+    // ------------------------------------------------------------------ shell
+
+    private View buildShell() {
+        root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(theme.bg);
+
+        root.addView(buildHeader());
+
+        content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        root.addView(content, lp);
+
+        root.addView(buildTabBar());
+        return root;
+    }
+
+    private View buildHeader() {
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        int pad = Theme.dp(this, 16);
+        header.setPadding(pad, Theme.dp(this, 12), pad, Theme.dp(this, 8));
+
+        title = theme.label(this, "Clips", 24, theme.text);
+        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        header.addView(title, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        return header;
+    }
+
+    private View buildTabBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setBackground(theme.box(theme.surface, 0, theme.border, this));
+        tabBar = new LinearLayout(this);
+        tabBar.setOrientation(LinearLayout.HORIZONTAL);
+        tabBar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.addView(tabBar, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        String[] names = {"Clips", "Stats", "Settings"};
+        for (int i = 0; i < names.length; i++) {
+            final int idx = i;
+            TextView t = theme.label(this, names[i], 12, theme.text3);
+            t.setGravity(Gravity.CENTER);
+            t.setPadding(0, Theme.dp(this, 12), 0, Theme.dp(this, 12));
+            t.setOnClickListener(v -> showTab(idx));
+            tabBar.addView(t, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+
+        // Record lives outside the tabs: it is always available.
+        recordButton = theme.label(this, "◉ Save clip", 13, android.graphics.Color.WHITE);
+        recordButton.setTypeface(null, android.graphics.Typeface.BOLD);
+        recordButton.setGravity(Gravity.CENTER);
+        recordButton.setBackground(theme.box(theme.accent, 10, 0, this));
+        int ph = Theme.dp(this, 10), pv = Theme.dp(this, 8);
+        recordButton.setPadding(ph, pv, ph, pv);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.setMargins(0, Theme.dp(this, 6), Theme.dp(this, 12), Theme.dp(this, 6));
+        recordButton.setOnClickListener(v -> saveReplay());
+        bar.addView(recordButton, rlp);
+
+        return bar;
+    }
+
+    private void showTab(int idx) {
+        tab = idx;
+        title.setText(idx == 0 ? "Clips" : idx == 1 ? "Stats" : "Settings");
+        for (int i = 0; i < tabBar.getChildCount(); i++) {
+            TextView t = (TextView) tabBar.getChildAt(i);
+            t.setTextColor(i == idx ? theme.accent : theme.text3);
+            t.setTypeface(null, i == idx
+                    ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+        }
+        content.removeAllViews();
+        if (idx == 0) buildClips();
+        else if (idx == 1) buildStats();
+        else buildSettings();
+    }
+
+    // ------------------------------------------------------------------ clips
+
+    private void buildClips() {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        int pad = Theme.dp(this, 12);
+        list.setPadding(pad, pad, pad, pad);
+        scroll.addView(list);
+        content.addView(scroll);
+        refreshClips(true);
+    }
+
+    /** Re-reads the library and rebuilds the list. */
+    private void refreshClips(boolean initial) {
+        if (tab != 0) return;
+        JSONArray clips;
+        try {
+            clips = new JSONArray(NativeBridge.nativeClipsJson());
+        } catch (Exception e) {
+            clips = new JSONArray();
+        }
+        View scroll = content.getChildAt(0);
+        if (!(scroll instanceof ScrollView)) return;
+        LinearLayout list = (LinearLayout) ((ScrollView) scroll).getChildAt(0);
+        list.removeAllViews();
+
+        if (clips.length() == 0) {
+            TextView empty = theme.label(this, "No clips yet", 17, theme.text2);
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(0, Theme.dp(this, 48), 0, Theme.dp(this, 6));
+            list.addView(empty);
+            TextView hint = theme.label(this,
+                    "Play a game, then tap Save clip.", 13, theme.text3);
+            hint.setGravity(Gravity.CENTER);
+            list.addView(hint);
+            return;
+        }
+
+        for (int i = 0; i < clips.length(); i++) {
+            try {
+                list.addView(clipRow(clips.getJSONObject(i)));
+            } catch (Exception ignored) {
+                // One malformed entry should not blank the list.
+            }
+        }
+        if (!initial) Theme.fade(list, true);
+    }
+
+    private View clipRow(final JSONObject c) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackground(theme.box(theme.surface, 12, theme.border, this));
+        int pad = Theme.dp(this, 12);
+        row.setPadding(pad, pad, pad, pad);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.setMargins(0, 0, 0, Theme.dp(this, 8));
+        row.setLayoutParams(rlp);
+
+        // Thumbnail stand-in: the real frame extraction needs the editor, and a
+        // play glyph is honest about being a button rather than a picture.
+        TextView play = theme.label(this, "▶", 18, theme.text2);
+        play.setGravity(Gravity.CENTER);
+        play.setBackground(theme.box(theme.surface2, 9, 0, this));
+        int s = Theme.dp(this, 62);
+        row.addView(play, new LinearLayout.LayoutParams(s, s));
+
+        LinearLayout mid = new LinearLayout(this);
+        mid.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        mlp.setMargins(Theme.dp(this, 10), 0, 0, 0);
+        row.addView(mid, mlp);
+
+        TextView name = theme.label(this, c.optString("title"), 14, theme.text);
+        name.setTypeface(null, android.graphics.Typeface.BOLD);
+        name.setMaxLines(1);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        mid.addView(name);
+        TextView meta = theme.label(this,
+                pretty(c.optString("game")) + " · " + c.optString("date"), 12, theme.text3);
+        meta.setMaxLines(1);
+        meta.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        mid.addView(meta);
+
+        TextView dur = theme.label(this, c.optString("duration"), 12, theme.text2);
+        dur.setPadding(Theme.dp(this, 8), 0, Theme.dp(this, 4), 0);
+        row.addView(dur);
+
+        TextView del = theme.label(this, "✕", 15, theme.text3);
+        del.setGravity(Gravity.CENTER);
+        del.setPadding(Theme.dp(this, 8), Theme.dp(this, 6), Theme.dp(this, 4), Theme.dp(this, 6));
+        del.setOnClickListener(v -> deleteClip(c, row));
+        row.addView(del);
+
+        play.setOnClickListener(v -> openClip(c));
+        return row;
+    }
+
+    private void openClip(JSONObject c) {
+        // The engine's file lives in app storage; a content URI is what other
+        // players accept. Without AndroidX FileProvider the honest fallback is
+        // the path itself, which still resolves for the system player on most
+        // devices, so try that and report failure instead of throwing.
+        String path = c.optString("path");
+        if (path.isEmpty()) {
+            toast("Clip path unavailable");
+            return;
+        }
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(Uri.parse("file://" + path), "video/mp4");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(i);
+        } catch (Exception e) {
+            toast("No player for this clip");
+        }
+    }
+
+    private void deleteClip(JSONObject c, View row) {
+        new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Delete clip?")
+                .setMessage(c.optString("title"))
+                .setNegativeButton("Keep", null)
+                .setPositiveButton("Delete", (d, w) -> {
+                    String res = NativeBridge.nativeDeleteClip(
+                            c.optString("path"), c.optString("thumb"));
+                    if (res.contains("error")) {
+                        toast("Could not delete");
+                    } else {
+                        toast("Clip deleted");
+                        refreshClips(false);
+                    }
+                })
+                .show();
+    }
+
+    // ------------------------------------------------------------------ stats
+
+    private void buildStats() {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        int pad = Theme.dp(this, 14);
+        col.setPadding(pad, pad, pad, pad);
+        scroll.addView(col);
+        content.addView(scroll);
+
+        JSONObject s;
+        try {
+            s = new JSONObject(NativeBridge.nativeStatsJson(30));
+        } catch (Exception e) {
+            s = new JSONObject();
+        }
+
+        col.addView(theme.section(this, "Last 30 days"));
+        col.addView(tileRow(
+                tile("Matches", s.optString("matches", "0")),
+                tile("Win rate", Math.round(s.optDouble("winRate", 0)) + "%")));
+        col.addView(tileRow(
+                tile("Wins", s.optString("wins", "0")),
+                tile("Losses", s.optString("losses", "0"))));
+        col.addView(tileRow(
+                tile("Kills", s.optString("kills", "0")),
+                tile("Deaths", s.optString("deaths", "0"))));
+        col.addView(tileRow(
+                tile("K/D", String.format("%.2f", s.optDouble("kd", 0))),
+                tile("Clips", s.optString("clips", "0"))));
+
+        col.addView(theme.section(this, "By game"));
+        JSONArray games = s.optJSONArray("games");
+        if (games == null || games.length() == 0) {
+            col.addView(theme.label(this, "No matches recorded yet.", 13, theme.text3));
+            return;
+        }
+        for (int i = 0; i < games.length() && i < 12; i++) {
+            try {
+                JSONObject g = games.getJSONObject(i);
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setBackground(theme.box(theme.surface, 10, theme.border, this));
+                int p = Theme.dp(this, 12);
+                row.setPadding(p, p, p, p);
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+                rlp.setMargins(0, 0, 0, Theme.dp(this, 6));
+                row.setLayoutParams(rlp);
+
+                row.addView(theme.label(this, pretty(g.optString("name")), 14, theme.text),
+                        new LinearLayout.LayoutParams(0,
+                                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                row.addView(theme.label(this, g.optString("matches") + " matches",
+                        12, theme.text3));
+                col.addView(row);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private View tile(String label, String value) {
+        LinearLayout t = new LinearLayout(this);
+        t.setOrientation(LinearLayout.VERTICAL);
+        t.setBackground(theme.box(theme.surface, 10, theme.border, this));
+        int p = Theme.dp(this, 12);
+        t.setPadding(p, p, p, p);
+        TextView v = theme.label(this, value, 22, theme.text);
+        v.setTypeface(null, android.graphics.Typeface.BOLD);
+        t.addView(v);
+        t.addView(theme.label(this, label, 11, theme.text3));
+        return t;
+    }
+
+    private View tileRow(View a, View b) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lp.setMargins(0, 0, Theme.dp(this, 8), Theme.dp(this, 8));
+        row.addView(a, lp);
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        rp.setMargins(0, 0, 0, Theme.dp(this, 8));
+        row.addView(b, rp);
+        return row;
+    }
+
+    // --------------------------------------------------------------- settings
+
+    private void buildSettings() {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        int pad = Theme.dp(this, 14);
+        col.setPadding(pad, pad, pad, Theme.dp(this, 28));
+        scroll.addView(col);
+        content.addView(scroll);
+
+        JSONObject s;
+        try {
+            s = new JSONObject(NativeBridge.nativeSettingsJson());
+        } catch (Exception e) {
+            s = new JSONObject();
+        }
+
+        col.addView(theme.section(this, "Recording"));
+        col.addView(pillRow("Quality", "quality", new String[]{"Low", "Medium", "High", "Lossless"},
+                s.optString("quality")));
+        col.addView(pillRow("Frame rate", "fps", new String[]{"30", "60", "120"},
+                s.optString("fps")));
+        col.addView(pillRow("Audio", "audio",
+                new String[]{"both", "game", "mic", "none"}, s.optString("audio")));
+        col.addView(pillRow("Replay buffer", "bufferMins",
+                new String[]{"1", "2", "5", "10"}, s.optString("bufferMins")));
+
+        col.addView(theme.section(this, "Storage"));
+        col.addView(infoRow("Library", s.optString("clipsDir")));
+        col.addView(infoRow("Save to", "Movies/" + s.optString("publishFolder")));
+
+        col.addView(theme.section(this, "Capture"));
+        col.addView(toggleRow("Auto-detect highlights", "autoDetect",
+                s.optBoolean("autoDetect")));
+        col.addView(toggleRow("Separate audio tracks", "separateAudio",
+                s.optBoolean("separateAudio")));
+        col.addView(toggleRow("Mute microphone", "micMuted", s.optBoolean("micMuted")));
+
+        col.addView(theme.section(this, "Discord"));
+        col.addView(toggleRow("Show status on Discord", "discord",
+                s.optBoolean("discord")));
+
+        col.addView(theme.section(this, "Appearance"));
+        col.addView(toggleRow("Dark theme", "dark", theme.dark));
+
+        TextView footer = theme.label(this, "Clotch for Android", 11, theme.text3);
+        footer.setGravity(Gravity.CENTER);
+        footer.setPadding(0, Theme.dp(this, 20), 0, 0);
+        col.addView(footer);
+    }
+
+    private View pillRow(String label, final String key, final String[] options, String current) {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(0, Theme.dp(this, 8), 0, Theme.dp(this, 8));
+        col.addView(theme.label(this, label, 14, theme.text));
+
+        HorizontalScrollView h = new HorizontalScrollView(this);
+        h.setHorizontalScrollBarEnabled(false);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, Theme.dp(this, 8), 0, 0);
+
+        final java.util.List<TextView> pills = new java.util.ArrayList<>();
+        for (final String opt : options) {
+            final boolean active = opt.equalsIgnoreCase(current);
+            TextView p = theme.pill(this, pretty(opt), active);
+            pills.add(p);
+            p.setOnClickListener(v -> {
+                String res = NativeBridge.nativeSetSetting(key, opt);
+                if (res.contains("error")) {
+                    toast("Not saved");
+                    return;
+                }
+                for (TextView other : pills) {
+                    boolean on = other.getText().toString().equalsIgnoreCase(pretty(opt));
+                    other.setTextColor(on ? android.graphics.Color.WHITE : theme.text2);
+                    other.setBackground(on
+                            ? theme.box(theme.accent, 16, 0, this)
+                            : theme.box(android.graphics.Color.TRANSPARENT, 16, theme.border, this));
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.setMargins(0, 0, Theme.dp(this, 6), 0);
+            row.addView(p, lp);
+        }
+        h.addView(row);
+        col.addView(h);
+        return col;
+    }
+
+    private View toggleRow(String label, final String key, boolean on) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        int p = Theme.dp(this, 4);
+        row.setPadding(0, p, 0, p);
+        row.addView(theme.label(this, label, 14, theme.text),
+                new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Switch sw = new Switch(this);
+        sw.setChecked(on);
+        sw.setOnCheckedChangeListener((b, checked) -> {
+            String res = NativeBridge.nativeSetSetting(key, checked ? "1" : "0");
+            if (res.contains("error")) {
+                b.setChecked(!checked);
+                toast("Not saved");
+            } else if (key.equals("dark")) {
+                theme = Theme.of(checked);
+                readTheme();
+            }
+        });
+        row.addView(sw);
+        return row;
+    }
+
+    private View infoRow(String label, String value) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, Theme.dp(this, 6), 0, Theme.dp(this, 6));
+        row.addView(theme.label(this, label, 14, theme.text),
+                new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView v = theme.label(this, value, 12, theme.text3);
+        v.setMaxLines(1);
+        v.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        row.addView(v);
+        return row;
+    }
+
+    // ---------------------------------------------------------------- actions
+
+    private void saveReplay() {
+        NativeBridge.nativeSaveReplay();
+        toast("Saving replay…");
+        poller.postDelayed(() -> refreshClips(false), 1200);
+    }
+
+    /** Applies a theme change to the shell that already exists. */
+    private void readTheme() {
+        try {
+            JSONObject s = new JSONObject(NativeBridge.nativeSettingsJson());
+            theme = Theme.of(s.optBoolean("dark", true));
+        } catch (Exception ignored) {
+        }
+        root.setBackgroundColor(theme.bg);
+        title.setTextColor(theme.text);
+        recordButton.setBackground(theme.box(theme.accent, 10, 0, this));
+        showTab(tab);
+    }
+
+    private void toast(String s) {
+        Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+    }
+
+    /** "damage_inc" -> "Damage Inc". */
+    static String pretty(String raw) {
+        if (raw == null) return "";
+        StringBuilder out = new StringBuilder(raw.length());
+        for (String w : raw.split("[_\\- ]")) {
+            if (w.isEmpty()) continue;
+            if (out.length() > 0) out.append(' ');
+            out.append(Character.toUpperCase(w.charAt(0)));
+            if (w.length() > 1) out.append(w.substring(1));
+        }
+        return out.toString();
+    }
+}

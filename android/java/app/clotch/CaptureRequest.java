@@ -17,10 +17,10 @@ import android.os.Looper;
  * forwards that callback to native code, so the request has to be started and
  * caught on the Java side. Everything else - capture, encode, mux - is Rust.
  *
- * <p>The Activity this runs in is {@link ClotchActivity}, a four-line
- * {@code NativeActivity} subclass. Native code calls {@link #requestCapture}
- * and later polls {@link #takeResult}, which hands back the intent as an opaque
- * handle the Rust code turns into a {@code MediaProjection}.
+ * <p>{@link MainActivity} forwards {@code onActivityResult} to
+ * {@link #deliver}. Native code calls {@link #requestCapture} and later polls
+ * {@link #takeResult}, which hands back the intent as an opaque handle the Rust
+ * code turns into a {@code MediaProjection}.
  */
 public final class CaptureRequest extends Activity {
     /** Request code is arbitrary but must be stable across the round trip. */
@@ -73,7 +73,7 @@ public final class CaptureRequest extends Activity {
         return true;
     }
 
-    /** Called by {@link ClotchActivity} when the consent dialog closes. */
+    /** Called by {@link MainActivity} when the consent dialog closes. */
     static void deliver(int resultCode, Intent data) {
         synchronized (LOCK) {
             sResultCode = resultCode;

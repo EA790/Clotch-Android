@@ -133,13 +133,16 @@ mkdir -p dist/stage/lib/"$ABI" dist/stage/classes dist/res
 
 echo "==> compiling Java"
 # `--release 8` keeps the dex small and is accepted by every API level we target.
-javac -source 8 -target 8 -bootclasspath "$PLATFORM" \
+# `--release 8` supplies the JDK's java.lang.invoke (needed for lambdas) while
+# `-classpath` supplies the Android API; `-bootclasspath android.jar` instead
+# hides LambdaMetafactory and every lambda fails to compile.
+javac --release 8 -classpath "$PLATFORM" \
   -d dist/stage/classes \
   android/java/app/clotch/*.java 2>&1 | grep -v "bootstrap class path\|source value 8\|target value 8\|deprecat" || true
 
 echo "==> dexing"
 "$BT/d8" --lib "$PLATFORM" --min-api "$MIN_SDK" --output dist/stage \
-  dist/stage/classes/app/clotch/*.class
+  $(find dist/stage/classes -name '*.class')
 
 echo "==> linking resources"
 mkdir -p dist/stage/res/values dist/stage/res/mipmap-xxxhdpi

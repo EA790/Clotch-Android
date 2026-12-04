@@ -22,23 +22,26 @@
         android:anyDensity="true" />
 
     <application
+        android:name="app.clotch.ClotchApp"
         android:label="Clotch"
         android:icon="@mipmap/ic_launcher"
         android:hasCode="true"
         android:extractNativeLibs="true">
 
         <!-- NoTitleBar: the app draws its own header, and the stock action bar
-             above it wasted about 50dp of a phone screen. -->
+             above it wasted about 50dp of a phone screen.
+
+             The UI is native (MainActivity), so the manifest no longer points at
+             a NativeActivity: libheavi.so is loaded by ClotchApp and driven
+             through JNI. -->
         <activity
-            android:name="app.clotch.ClotchActivity"
+            android:name="app.clotch.MainActivity"
             android:theme="@android:style/Theme.NoTitleBar"
             android:exported="true"
             android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density|navigation|keyboard"
             android:resizeableActivity="true"
             android:screenOrientation="userPortrait">
-
-            <meta-data android:name="android.app.lib_name" android:value="heavi" />
 
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

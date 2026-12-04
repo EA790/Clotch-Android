@@ -33,6 +33,26 @@ pub fn init(vm: JavaVM, activity: Global<JObject<'static>>) {
     let _ = ACTIVITY.set(activity);
 }
 
+/// Registers the VM alone, from `JNI_OnLoad`.
+///
+/// The native UI means there is no `android_main`, so the library learns about
+/// the VM the moment it is loaded; the Activity arrives later when Java attaches
+/// it.
+pub fn set_vm(vm: JavaVM) {
+    let _ = VM.set(vm);
+}
+
+/// A clone of the VM handle, for callers that need to attach themselves.
+pub fn vm_handle() -> Option<JavaVM> {
+    VM.get().cloned()
+}
+
+/// Registers the Activity. Idempotent: the first one wins, because a second
+/// activity would be a configuration restart rather than a new app instance.
+pub fn set_activity(activity: Global<JObject<'static>>) {
+    let _ = ACTIVITY.set(activity);
+}
+
 fn vm() -> Option<&'static JavaVM> {
     VM.get()
 }
