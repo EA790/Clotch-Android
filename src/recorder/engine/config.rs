@@ -567,6 +567,20 @@ pub enum StorageMode {
 pub struct StorageConfig {
     pub mode: StorageMode,
     pub min_free_gb: u64,
+    /// Where finished clips are published on Android.
+    ///
+    /// A phone has no path the app may write directly outside its sandbox, so
+    /// recordings are made privately and then copied into a shared collection.
+    /// The value is the subfolder under the user's video collection, e.g.
+    /// `Clotch` for `Movies/Clotch`. Empty means "do not publish": the clip
+    /// stays in the app's own storage only. Desktop ignores this field, because
+    /// there `mode` already points at a real directory.
+    #[serde(default = "default_publish_folder")]
+    pub publish_folder: String,
+}
+
+pub fn default_publish_folder() -> String {
+    "Clotch".to_string()
 }
 
 impl Default for StorageConfig {
@@ -574,6 +588,7 @@ impl Default for StorageConfig {
         Self {
             mode: StorageMode::AutoPartition,
             min_free_gb: 10,
+            publish_folder: default_publish_folder(),
         }
     }
 }
@@ -1357,6 +1372,17 @@ impl RecorderConfig {
                             self.storage.min_free_gb = gb.clamp(1, 500);
                         }
                     }
+                    "publish_folder" | "android_export_folder" => {
+                        let cleaned = val.trim().trim_matches('/').to_string();
+                        self.storage.publish_folder = if cleaned.is_empty()
+                            || cleaned.eq_ignore_ascii_case("none")
+                            || cleaned.eq_ignore_ascii_case("off")
+                        {
+                            String::new()
+                        } else {
+                            cleaned
+                        };
+                    }
                     "output_dir" | "clips_dir" | "storage_path" => {
                         if val.eq_ignore_ascii_case("auto") {
                             self.storage.mode = StorageMode::AutoPartition;
@@ -1517,6 +1543,8 @@ impl RecorderConfig {
         let mut preserved_lines: Vec<String> = Vec::new();
         let managed_keys = [
             "schema_version",
+            "publish_folder",
+            "android_export_folder",
             "fps",
             "capture_fps",
             "recording_fps",
@@ -1739,6 +1767,10 @@ impl RecorderConfig {
             out_dir_str.replace('\\', "/").replace('"', "")
         ));
         out.push(format!("min_free_gb = {}", validated.storage.min_free_gb));
+        out.push(format!(
+            "publish_folder = \"{}\"",
+            validated.storage.publish_folder.replace('"', "")
+        ));
         out.push(format!(
             "capture_policy = \"{}\"",
             validated.capture_policy.as_str()

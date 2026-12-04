@@ -1275,6 +1275,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         recorder_config.storage = StorageConfig {
             mode: StorageMode::Custom(path),
             min_free_gb: 10,
+            publish_folder: recorder_config.storage.publish_folder.clone(),
         };
     }
 

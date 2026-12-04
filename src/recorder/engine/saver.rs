@@ -976,6 +976,50 @@ fn finalize_saved_clip_metadata(
     Some(output_path)
 }
 
+/// Copies a finished clip into the user's shared folder.
+///
+/// Only Android needs this: every other platform writes the clip straight into
+/// a real directory, so the file is already where the user asked for it. On a
+/// phone the recording lives in the app's private storage and MediaStore owns
+/// `Movies`, so the finished file is published there.
+///
+/// The copy is deliberately fire-and-forget: it can block on a slow volume and
+/// a slow save must never delay the encoder or the UI. The outcome goes back
+/// through `clip.exported` so the GUI can confirm it, and a failure leaves the
+/// recording in place where the library still lists it.
+pub(crate) fn publish_finished_clip(
+    path: &Path,
+    folder: &str,
+    sink: &Option<EventSink>,
+) {
+    #[cfg(target_os = "android")]
+    {
+        let path = path.to_path_buf();
+        let sink = sink.clone();
+        let folder = folder.to_string();
+        crate::platform::android::export::spawn_export(path, folder, move |res| {
+            if let Some(s) = sink {
+                match res {
+                    Ok(location) => s.emit(
+                        "clip.exported",
+                        None,
+                        json!({ "location": location, "ok": true }),
+                    ),
+                    Err(err) => s.emit(
+                        "clip.export_failed",
+                        None,
+                        json!({ "error": err, "ok": false }),
+                    ),
+                }
+            }
+        });
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (path, folder, sink);
+    }
+}
+
 pub(crate) async fn save_clip_with_meta(
     video_packets: Vec<Arc<buffer::CompressedPacket>>,
     audio_packets: Vec<Arc<buffer::CompressedPacket>>,
@@ -1125,7 +1169,12 @@ pub(crate) async fn save_clip_with_meta(
     .await;
 
     match res {
-        Ok(Ok(())) => finalize_saved_clip_metadata(
+        Ok(Ok(())) => {
+            let sink_for_export = sink.clone();
+            // The config is still owned here at this point; the mux closure only
+            // got `config_clone`.
+            let publish_folder = config.storage.publish_folder.clone();
+            let saved = finalize_saved_clip_metadata(
             output_path,
             &config,
             game_owned,
@@ -1142,7 +1191,12 @@ pub(crate) async fn save_clip_with_meta(
             has_legacy_stems,
             sink,
             is_priority,
-        ),
+            );
+            if let Some(p) = saved.as_ref() {
+                publish_finished_clip(p, &publish_folder, &sink_for_export);
+            }
+            saved
+        }
         Ok(Err(e)) => {
             emit_error(&sink, "clip_mux_failed", &e);
             None
@@ -1310,7 +1364,12 @@ pub(crate) async fn save_clip_from_snapshot_with_meta(
     .await;
 
     match res {
-        Ok(Ok(())) => finalize_saved_clip_metadata(
+        Ok(Ok(())) => {
+            let sink_for_export = sink.clone();
+            // The config is still owned here at this point; the mux closure only
+            // got `config_clone`.
+            let publish_folder = config.storage.publish_folder.clone();
+            let saved = finalize_saved_clip_metadata(
             output_path,
             &config,
             game_owned,
@@ -1327,7 +1386,12 @@ pub(crate) async fn save_clip_from_snapshot_with_meta(
             has_legacy_stems,
             sink,
             is_priority,
-        ),
+            );
+            if let Some(p) = saved.as_ref() {
+                publish_finished_clip(p, &publish_folder, &sink_for_export);
+            }
+            saved
+        }
         Ok(Err(e)) => {
             let _ = std::fs::remove_file(&output_path);
             emit_error(&sink, "clip_mux_failed", &e);

@@ -335,6 +335,79 @@ impl ClotchGuiApp {
                             },
                         );
 
+                        // Android cannot write a path the user types: the visible
+                        // Movies folder belongs to MediaStore. Show the folder
+                        // that finished clips are published into instead, and
+                        // keep the free-space hint meaningful.
+                        #[cfg(target_os = "android")]
+                        {
+                            let mut publish = cfg.storage.publish_folder.clone();
+                            draw_setting_row(
+                                ui,
+                                settings_w,
+                                "Save to",
+                                Some("Clips are copied here after recording"),
+                                c,
+                                |ui| {
+                                    // The collection itself is fixed by the
+                                    // platform, so only the folder inside it is
+                                    // editable.
+                                    ui.label(
+                                        RichText::new("Movies/")
+                                            .font(FontId::monospace(12.0))
+                                            .color(c.text_3),
+                                    );
+                                    ui.add_sized(
+                                        [120.0, 26.0],
+                                        egui::TextEdit::singleline(&mut publish)
+                                            .hint_text("Clotch")
+                                            .font(FontId::monospace(12.0)),
+                                    );
+                                    if publish != cfg.storage.publish_folder {
+                                        if draw_ghost_button(ui, "Set", false, c).clicked() {
+                                            let cleaned = publish
+                                                .trim()
+                                                .trim_matches('/')
+                                                .to_string();
+                                            let applied = self.bridge.update_and_save_config(|c| {
+                                                c.storage.publish_folder = cleaned.clone();
+                                            });
+                                            match applied {
+                                                Ok(_) => self.show_toast(
+                                                    if cleaned.is_empty() {
+                                                        "Clips stay in the app; nothing is copied"
+                                                            .to_string()
+                                                    } else {
+                                                        format!("Clips now save to Movies/{cleaned}")
+                                                    },
+                                                    None,
+                                                ),
+                                                Err(err) => self.show_toast(
+                                                    format!("Could not save that folder: {err}"),
+                                                    None,
+                                                ),
+                                            }
+                                        }
+                                    }
+                                    let hint = if cfg.storage.publish_folder.is_empty() {
+                                        "Off"
+                                    } else {
+                                        "On"
+                                    };
+                                    ui.label(
+                                        RichText::new(hint)
+                                            .size(11.5)
+                                            .strong()
+                                            .color(if cfg.storage.publish_folder.is_empty() {
+                                                c.text_3
+                                            } else {
+                                                c.success
+                                            }),
+                                    );
+                                },
+                            );
+                        }
+
                         let path_sub_hint = match &self.folder_validation_status {
                             Some(Ok(free_gb)) => {
                                 if is_custom_storage {
