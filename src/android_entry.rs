@@ -56,13 +56,9 @@ pub fn android_main(app: slint::android::AndroidApp) {
     match (app.vm_as_ptr(), app.activity_as_ptr()) {
         (vm_ptr, activity_ptr) if !vm_ptr.is_null() && !activity_ptr.is_null() => {
             let raw_vm = vm_ptr as *mut jni::sys::JavaVM;
-            let vm = match unsafe { JavaVM::from_raw(raw_vm) } {
-                Ok(vm) => vm,
-                Err(e) => {
-                    eprintln!("[ANDROID] JavaVM unavailable: {e}");
-                    return;
-                }
-            };
+            // jni 0.22 returns the VM directly (it caches the global singleton)
+            // rather than a Result, so there is no error branch here.
+            let vm = unsafe { JavaVM::from_raw(raw_vm) };
             match bridge::global_from_raw(&vm, activity_ptr as jni::sys::jobject) {
                 Ok(activity) => bridge::init(vm, activity),
                 Err(e) => {

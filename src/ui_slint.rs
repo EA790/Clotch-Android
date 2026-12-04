@@ -53,6 +53,11 @@ pub struct AppState {
     pub recorder: RecorderSnapshot,
     /// Clips confirmed for deletion, cleared when the list refreshes.
     pub confirm_delete: Option<u64>,
+    /// Set when capture starts, so the header can count up rather than show a
+    /// frozen "recording" label.
+    pub recording_since: Option<Instant>,
+    /// The last `recorder.status` seen, including a stop with no body.
+    pub last_status: RecorderSnapshot,
 }
 
 pub struct AppUi {
@@ -99,6 +104,11 @@ impl ClipRow {
 }
 
 /// What the UI needs to know about the recorder, refreshed on a timer.
+///
+/// Android capture is a pull, not a stream: the encoder writes MP4 directly and
+/// only announces itself through `recorder.status` events, which can fire before
+/// the UI is listening. The poll therefore tracks the *last status seen* rather
+/// than asking the engine, and resets it when the event reader reports a stop.
 #[derive(Clone, Debug, Default)]
 pub struct RecorderSnapshot {
     pub recording: bool,
@@ -116,6 +126,8 @@ pub enum UiMsg {
         summary: Box<crate::stats::models::MonthlyStatsSummary>,
         per_game: Vec<(String, u32)>,
     },
+    /// A `recorder.status` event, carrying just what the header shows.
+    Status { recording: bool, status: String },
     Toast(String),
     Exported(String),
     ExportFailed(String),
@@ -139,6 +151,8 @@ impl AppUi {
             clips: Vec::new(),
             recorder: RecorderSnapshot::default(),
             confirm_delete: None,
+            recording_since: None,
+            last_status: RecorderSnapshot::default(),
         }));
 
         // Opening refresh: theme, settings, and the first library scan.
@@ -149,16 +163,8 @@ impl AppUi {
             refresh_settings(&st);
         }
         {
-            let weak = Rc::downgrade(&state);
-            spawn_library_scan(
-                library_dir,
-                tx.clone(),
-                move || {
-                    if let Some(s) = weak.upgrade() {
-                        s.borrow().window.set_scanning(true);
-                    }
-                },
-            );
+            state.borrow().window.set_scanning(true);
+            spawn_library_scan(library_dir, tx.clone());
         }
         install_callbacks(&state, tx.clone());
 
@@ -205,11 +211,26 @@ impl AppUi {
                 let mut rx = ui_events;
                 loop {
                     match rx.recv().await {
-                        Ok(ev) => {
-                            if ev.kind == "clip.saved" || ev.kind == "clip.exported" {
+                        Ok(ev) => match ev.kind.as_str() {
+                            "clip.saved" | "clip.exported" => {
                                 let _ = event_tx.send(UiMsg::ConfigChanged);
                             }
-                        }
+                            "recorder.status" => {
+                                let recording = ev
+                                    .data
+                                    .get("recording")
+                                    .and_then(|v| v.as_bool())
+                                    .unwrap_or(false);
+                                let status = ev
+                                    .data
+                                    .get("target")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or(if recording { "Recording" } else { "Ready" })
+                                    .to_string();
+                                let _ = event_tx.send(UiMsg::Status { recording, status });
+                            }
+                            _ => {}
+                        },
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                         Err(_) => break,
                     }
@@ -256,15 +277,34 @@ pub fn apply(state: &Rc<RefCell<AppState>>, msg: UiMsg) -> bool {
             return true;
         }
         UiMsg::Recorder(snap) => {
+            let rec = snap.clone();
+            let elapsed = if rec.recording {
+                Some(st.recording_since.get_or_insert_with(Instant::now))
+            } else {
+                st.recording_since = None;
+                None
+            };
+            let label = match elapsed {
+                Some(started) => format_elapsed(started.elapsed()),
+                None => rec.status.clone(),
+            };
             st.recorder = snap;
-            let rec = st.recorder.clone();
             st.window.set_recording(rec.recording);
-            st.window.set_rec_timer(rec.status.clone().into());
+            st.window.set_rec_timer(label.into());
             st.window.set_now_game(rec.game.clone().into());
             st.window.set_clips_saved(rec.clips_saved as i32);
         }
         UiMsg::Stats { summary, per_game } => {
             apply_stats(&st.window, &summary, &per_game);
+        }
+        UiMsg::Status { recording, status } => {
+            st.last_status = RecorderSnapshot {
+                recording,
+                status,
+                game: st.last_status.game.clone(),
+                clips_saved: st.clips.len() as u32,
+                buffer_secs: st.last_status.buffer_secs,
+            };
         }
         UiMsg::Toast(text) => {
             st.window.set_toast(text.into());
@@ -360,6 +400,9 @@ fn install_callbacks(state: &Rc<RefCell<AppState>>, tx: Sender<UiMsg>) {
     // ---- navigation ----------------------------------------------------
     {
         let weak = Rc::downgrade(state);
+        // Clone per closure: capturing `tx` itself would move it and starve the
+        // callbacks installed below.
+        let tx = tx.clone();
         w.on_navigate(move |tab| {
             let Some(st) = weak.upgrade() else { return };
             let mut st = st.borrow_mut();
@@ -371,12 +414,14 @@ fn install_callbacks(state: &Rc<RefCell<AppState>>, tx: Sender<UiMsg>) {
             // it when opened rather than keeping a background poll alive.
             let bridge = st.bridge.clone();
             let tx = tx.clone();
-            let summary = bridge.query_data_driven_clip_stats(None, 30);
-            let per_game = summary
+            let summary = bridge.query_local_stats_summary(30, None);
+            let mut per_game: Vec<(String, u32)> = summary
                 .per_game
                 .values()
-                .map(|g| (g.game.clone(), g.matches))
+                .filter(|g| g.matches_played > 0)
+                .map(|g| (g.game.clone(), g.matches_played))
                 .collect();
+            per_game.sort_by(|a, b| b.1.cmp(&a.1));
             drop(st);
             let _ = tx.send(UiMsg::Stats {
                 summary: Box::new(summary),
@@ -411,13 +456,12 @@ fn install_callbacks(state: &Rc<RefCell<AppState>>, tx: Sender<UiMsg>) {
         let tx2 = tx.clone();
         w.on_refresh(move || {
             let Some(st) = weak.upgrade() else { return };
-            let (dir, weak2) = {
+            let dir = {
                 let st = st.borrow();
                 st.window.set_scanning(true);
-                (st.bridge.resolve_active_clips_dir(), Rc::downgrade(&weak))
+                st.bridge.resolve_active_clips_dir()
             };
-            let _ = weak2;
-            spawn_library_scan(dir, tx2.clone(), || {});
+            spawn_library_scan(dir, tx2.clone());
         });
     }
     {
@@ -449,20 +493,20 @@ fn install_callbacks(state: &Rc<RefCell<AppState>>, tx: Sender<UiMsg>) {
             };
             render_clips(&st);
             let Some(row) = target else { return };
-            let bridge = st.borrow().bridge.clone();
+            // Resolve everything the worker needs on the UI thread: the worker
+            // must not touch `Rc` state, which is not `Send`.
+            let (bridge, dir) = {
+                let st = st.borrow();
+                (st.bridge.clone(), st.bridge.resolve_active_clips_dir())
+            };
             let tx2 = tx2.clone();
-            let weak2 = Rc::downgrade(&st);
             std::thread::spawn(move || {
                 let result = bridge.trash_clip(&row.path, Some(&row.thumb_path));
                 let _ = match result {
                     Ok(()) => tx2.send(UiMsg::Toast("Clip deleted".to_string())),
                     Err(e) => tx2.send(UiMsg::Toast(format!("Could not delete: {e}"))),
                 };
-                if let Some(st) = weak2.upgrade() {
-                    let dir = st.borrow().bridge.resolve_active_clips_dir();
-                    let tx3 = tx2.clone();
-                    spawn_library_scan(dir, tx3, || {});
-                }
+                spawn_library_scan(dir, tx2);
             });
         });
     }
@@ -644,11 +688,10 @@ fn install_callbacks(state: &Rc<RefCell<AppState>>, tx: Sender<UiMsg>) {
     }
 }
 
-fn spawn_library_scan(dir: PathBuf, tx: Sender<UiMsg>, started: impl FnOnce() + Send + 'static) {
+fn spawn_library_scan(dir: PathBuf, tx: Sender<UiMsg>) {
     let _ = std::thread::Builder::new()
         .name("clotch-slint-scan".to_string())
         .spawn(move || {
-            started();
             let clips = crate::clips::library::scan_clips_directory_worker(&dir);
             let rows: Vec<ClipRow> = clips.iter().map(ClipRow::from_item).collect();
             let _ = tx.send(UiMsg::Library(rows));
@@ -660,12 +703,22 @@ fn poll_recorder(st: &AppState) -> RecorderSnapshot {
         Ok(c) => c.clone(),
         Err(p) => p.into_inner().clone(),
     };
-    RecorderSnapshot {
-        recording: false,
-        status: "Ready".to_string(),
-        game: String::new(),
-        clips_saved: st.clips.len() as u32,
-        buffer_secs: cfg.buffer_duration_secs,
+    let mut snap = st.last_status.clone();
+    if snap.status.is_empty() {
+        snap.status = "Ready".to_string();
+    }
+    snap.clips_saved = st.clips.len() as u32;
+    snap.buffer_secs = cfg.buffer_duration_secs;
+    snap
+}
+
+/// `mm:ss` for the header; hours only appear once they matter.
+fn format_elapsed(d: Duration) -> String {
+    let secs = d.as_secs();
+    if secs >= 3600 {
+        format!("{}:{:02}:{:02}", secs / 3600, (secs / 60) % 60, secs % 60)
+    } else {
+        format!("{:02}:{:02}", secs / 60, secs % 60)
     }
 }
 
