@@ -46,11 +46,18 @@ public class MainActivity extends Activity {
     private TextView recordButton;
     private LinearLayout tabBar;
 
+    // Settings' Discord card, kept so the status line can update in place.
+    private TextView discordState;
+    private TextView discordWhy;
+    private View discordActions;
+    private String lastDiscordLine = "Clotch presence unavailable";
+
     private final Handler poller = new Handler(Looper.getMainLooper());
     private final Runnable pollTask = new Runnable() {
         @Override
         public void run() {
             if (tab == 0) refreshClips(false);
+            else if (tab == 2) refreshDiscordRow();
             poller.postDelayed(this, 4000);
         }
     };
@@ -170,6 +177,11 @@ public class MainActivity extends Activity {
                     ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
         }
         content.removeAllViews();
+        // The Settings widgets are about to be detached; drop the stale
+        // references so the poll tick cannot write into a dead view.
+        discordState = null;
+        discordWhy = null;
+        discordActions = null;
         if (idx == 0) buildClips();
         else if (idx == 1) buildStats();
         else buildSettings();
@@ -563,86 +575,88 @@ public class MainActivity extends Activity {
         row.setOrientation(LinearLayout.VERTICAL);
         row.setPadding(0, Theme.dp(this, 6), 0, Theme.dp(this, 6));
 
-        final JSONObject status;
+        // Widgets are built once and then updated in place. Rebuilding the tab
+        // to refresh would lose the scroll position, and the status is the one
+        // thing on this screen that changes while the user watches it.
+        discordState = theme.label(this, "", 12, theme.text3);
+        discordState.setMaxLines(2);
+        row.addView(discordState);
+
+        discordWhy = theme.label(this,
+                "Discord isn't reachable from this phone yet.", 11, theme.text3);
+        discordWhy.setPadding(0, Theme.dp(this, 2), 0, Theme.dp(this, 6));
+        row.addView(discordWhy);
+
+        HorizontalScrollView h = new HorizontalScrollView(this);
+        h.setHorizontalScrollBarEnabled(false);
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+
+        TextView retry = theme.pill(this, "Retry", false);
+        retry.setOnClickListener(v -> {
+            try {
+                NativeBridge.nativeDiscordReconnect();
+            } catch (Exception e) {
+                toast("Could not reach Discord");
+            }
+            // The handshake runs in the background, so report the state that
+            // is actually true now rather than guessing at the result.
+            refreshDiscordRow();
+        });
+        actions.addView(retry);
+
+        TextView share = theme.pill(this, "Share status", false);
+        share.setOnClickListener(v -> {
+            String text = lastDiscordLine
+                    + " — Discord not connected in Clotch for Android";
+            android.content.ClipboardManager cm =
+                    (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("Clotch status", text));
+                toast("Status copied");
+            }
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(Theme.dp(this, 6), 0, 0, 0);
+        actions.addView(share, lp);
+
+        h.addView(actions);
+        discordActions = h;
+        row.addView(h);
+
+        refreshDiscordRow();
+        return row;
+    }
+
+    /** Reads presence and updates the Settings card without rebuilding it. */
+    private void refreshDiscordRow() {
+        if (discordState == null) return;
+        JSONObject status;
         try {
             status = new JSONObject(NativeBridge.nativeDiscordStatus());
         } catch (Exception e) {
-            return row;
+            return;
         }
 
-        boolean connected = status.optBoolean("connected");
         boolean enabled = status.optBoolean("enabled", true);
+        boolean connected = status.optBoolean("connected");
         String line = status.optString("line", "");
+        lastDiscordLine = line;
 
         if (!enabled) {
             // Off by choice is not a failure, so it gets no alarm colour.
-            row.addView(theme.label(this, "Presence is off", 12, theme.text3));
-            return row;
+            discordState.setText("Presence is off");
+            discordState.setTextColor(theme.text3);
+            discordWhy.setVisibility(View.GONE);
+            discordActions.setVisibility(View.GONE);
+            return;
         }
 
-        TextView state = theme.label(this, connected ? "● " + line : "○ " + line,
-                12, connected ? theme.success : theme.text3);
-        state.setMaxLines(2);
-        row.addView(state);
-
-        if (!connected) {
-            TextView why = theme.label(this,
-                    "Discord isn't reachable from this phone yet.", 11, theme.text3);
-            why.setPadding(0, Theme.dp(this, 2), 0, Theme.dp(this, 6));
-            row.addView(why);
-
-            HorizontalScrollView h = new HorizontalScrollView(this);
-            h.setHorizontalScrollBarEnabled(false);
-            LinearLayout actions = new LinearLayout(this);
-            actions.setOrientation(LinearLayout.HORIZONTAL);
-
-            TextView retry = theme.pill(this, "Retry", false);
-            retry.setOnClickListener(v -> {
-                try {
-                    JSONObject after = new JSONObject(NativeBridge.nativeDiscordReconnect());
-                    if (after.optBoolean("connected")) {
-                        toast("Discord connected");
-                    } else {
-                        toast("Still not connected");
-                    }
-                } catch (Exception e) {
-                    toast("Could not reach Discord");
-                }
-                showTab(2);
-            });
-            actions.addView(retry);
-
-            TextView share = theme.pill(this, "Share status", false);
-            share.setOnClickListener(v -> {
-                String text = status.optString("line", "Clotch presence unavailable")
-                        + " — Discord not connected in Clotch for Android";
-                android.content.ClipboardManager cm =
-                        (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                if (cm != null) {
-                    cm.setPrimaryClip(android.content.ClipData.newPlainText("Clotch status", text));
-                    toast("Status copied");
-                }
-            });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.setMargins(Theme.dp(this, 6), 0, 0, 0);
-            actions.addView(share, lp);
-
-            h.addView(actions);
-            row.addView(h);
-
-            row.setOnClickListener(v -> {
-                // Also offer the system share sheet: some users would rather
-                // send the text straight to a friend than paste it themselves.
-                Intent send = new Intent(Intent.ACTION_SEND);
-                send.setType("text/plain");
-                send.putExtra(Intent.EXTRA_TEXT,
-                        status.optString("line") + " — Discord not connected in Clotch");
-                startActivity(Intent.createChooser(send, "Share Clotch status"));
-            });
-        }
-
-        return row;
+        discordState.setText((connected ? "● " : "○ ") + line);
+        discordState.setTextColor(connected ? theme.success : theme.text3);
+        discordWhy.setVisibility(connected ? View.GONE : View.VISIBLE);
+        discordActions.setVisibility(connected ? View.GONE : View.VISIBLE);
     }
 
     // ---------------------------------------------------------------- actions
