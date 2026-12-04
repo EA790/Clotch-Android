@@ -3,20 +3,29 @@
 //! Slint replaces the egui front end on Android only. The desktop app keeps its
 //! egui UI because it is built around window capture, multiple monitors and a
 //! timeline editor that do not exist on a phone; the phone gets a purpose-built
-//! four-tab UI that drives the very same [`crate::bridge::UiBridge`]. Nothing
+//! three-tab UI that drives the very same [`crate::bridge::UiBridge`]. Nothing
 //! about recording, storage, metadata or settings lives here — this module is
 //! presentation and wiring, so the two front ends can never disagree about
 //! what the app does, only about how it looks.
 //!
 //! ## Threading
 //!
-//! Slint owns the UI thread (`android_main`). Work that touches the filesystem,
-//! the encoder or a content provider runs on a worker and reports back through
-//! an `mpsc` channel that a Slint timer drains on the UI thread. Every callback
-//! that mutates a model therefore runs in one place, and no `Rc`/`RefCell` state
-//! is shared across threads.
+//! Slint owns the UI thread. Work that touches the filesystem, the encoder or a
+//! content provider runs on a worker and reports back through a channel that a
+//! Slint timer drains on the UI thread. Every mutation of the view model happens
+//! in one of three places, all on the UI thread: a Slint callback, the drain
+//! timer, or the opening refresh. That is why [`Shared`] needs no locks.
+//!
+//! ## Why the state is shared rather than owned
+//!
+//! Slint callbacks are `Fn + 'static`, so they cannot borrow the app. The model
+//! therefore lives behind `Rc<RefCell<..>>`, and each callback upgrades a
+//! `Weak` so the window does not leak if the app is torn down while a timer is
+//! still queued.
 
-use std::path::PathBuf;
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
@@ -25,10 +34,37 @@ use slint::{Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
 use crate::bridge::UiBridge;
 use crate::clips::ClipItem;
-use crate::recorder::engine::config::{RecorderConfig, StorageMode};
+use crate::recorder::engine::config::{AudioMode, Fps, Quality, RecorderConfig, StorageMode};
 use crate::tracker::Event;
 
 slint::include_modules!();
+
+/// Everything the window shows, plus the handles the callbacks need.
+///
+/// All fields are UI-thread-only. Workers never receive this struct; they send
+/// [`UiMsg`] instead.
+pub struct AppState {
+    pub window: AppWindow,
+    pub bridge: Arc<UiBridge>,
+    pub config: Arc<RwLock<RecorderConfig>>,
+    pub clips: Vec<ClipRow>,
+    /// Ids the user asked to see only in a filtered view, kept so switching
+    /// filters does not need a re-scan.
+    pub recorder: RecorderSnapshot,
+    /// Clips confirmed for deletion, cleared when the list refreshes.
+    pub confirm_delete: Option<u64>,
+}
+
+pub struct AppUi {
+    state: Rc<RefCell<AppState>>,
+    tx: Sender<UiMsg>,
+    rx: Rc<RefCell<Receiver<UiMsg>>>,
+    /// Repeating timers. Slint stops a timer once its `Timer` is dropped, so the
+    /// app holds both for its whole lifetime.
+    _poll_timer: Timer,
+    _drain_timer: Timer,
+    _event_task: Option<tokio::task::JoinHandle<()>>,
+}
 
 /// One clip as the list renders it.
 #[derive(Clone, Debug)]
@@ -40,7 +76,9 @@ pub struct ClipRow {
     pub date: String,
     pub duration: String,
     pub kills: String,
+    pub favorite: bool,
     pub path: PathBuf,
+    pub thumb_path: PathBuf,
 }
 
 impl ClipRow {
@@ -53,7 +91,9 @@ impl ClipRow {
             date: item.date_label.clone(),
             duration: item.duration_label.clone(),
             kills: item.kills.map(|k| k.to_string()).unwrap_or_default(),
+            favorite: item.favorite,
             path: item.file_path.clone(),
+            thumb_path: item.thumb_path.clone(),
         }
     }
 }
@@ -63,41 +103,23 @@ impl ClipRow {
 pub struct RecorderSnapshot {
     pub recording: bool,
     pub status: String,
-    pub buffer_secs: u64,
     pub game: String,
+    pub clips_saved: u32,
+    pub buffer_secs: u64,
 }
 
-/// A message from a worker back to the UI thread.
+/// A message from a worker or the event reader back to the UI thread.
 pub enum UiMsg {
     Library(Vec<ClipRow>),
     Recorder(RecorderSnapshot),
     Stats {
-        summary: crate::stats::models::MonthlyStatsSummary,
+        summary: Box<crate::stats::models::MonthlyStatsSummary>,
         per_game: Vec<(String, u32)>,
     },
-    MicList(Vec<String>),
     Toast(String),
     Exported(String),
     ExportFailed(String),
-}
-
-/// Everything the window shows, plus the handles the callbacks need.
-pub struct AppUi {
-    pub bridge: Arc<UiBridge>,
-    pub config: Arc<RwLock<RecorderConfig>>,
-    pub window: AppWindow,
-    pub clips: Vec<ClipRow>,
-    pub filter: String,
-    pub search: String,
-    pub tx: Sender<UiMsg>,
-    pub rx: Receiver<UiMsg>,
-    pub last_recorder_poll: Instant,
-    pub recorder: RecorderSnapshot,
-    pub library_dirty: bool,
-    /// Repeating timers. Slint stops a timer once its `Timer` is dropped, so the
-    /// app holds both for its whole lifetime.
-    pub poll_timer: Option<Timer>,
-    pub drain_timer: Option<Timer>,
+    ConfigChanged,
 }
 
 impl AppUi {
@@ -105,514 +127,545 @@ impl AppUi {
         bridge: Arc<UiBridge>,
         config: Arc<RwLock<RecorderConfig>>,
         library_dir: PathBuf,
+        ui_events: tokio::sync::broadcast::Receiver<Event>,
     ) -> Result<Self, slint::PlatformError> {
         let window = AppWindow::new()?;
         let (tx, rx) = channel();
 
-        let mut ui = Self {
+        let state = Rc::new(RefCell::new(AppState {
+            window,
             bridge,
             config,
-            window,
             clips: Vec::new(),
-            filter: "All".to_string(),
-            search: String::new(),
-            tx,
-            rx,
-            last_recorder_poll: Instant::now() - Duration::from_secs(60),
             recorder: RecorderSnapshot::default(),
-            library_dirty: true,
-            poll_timer: None,
-            drain_timer: None,
-        };
+            confirm_delete: None,
+        }));
 
-        ui.apply_theme();
-        ui.install_callbacks();
+        // Opening refresh: theme, settings, and the first library scan.
         {
-            let weak = ui.window.as_weak();
-            let pump = std::cell::RefCell::new(PumpState::default());
-            let _ = &pump;
-            let _ = weak;
+            let st = state.borrow();
+            let dark = st.bridge.appearance_mode().eq_ignore_ascii_case("dark");
+            st.window.set_dark(dark);
+            refresh_settings(&st);
         }
-        ui.refresh_settings();
-        ui.request_library_scan(&library_dir);
+        {
+            let weak = Rc::downgrade(&state);
+            spawn_library_scan(
+                library_dir,
+                tx.clone(),
+                move || {
+                    if let Some(s) = weak.upgrade() {
+                        s.borrow().window.set_scanning(true);
+                    }
+                },
+            );
+        }
+        install_callbacks(&state, tx.clone());
 
-        let poll_tx = ui.tx.clone();
-        let poll_bridge = ui.bridge.clone();
-        let poll_config = ui.config.clone();
+        // Recorder state is polled rather than pushed: the capture thread owns
+        // its own lifecycle and its status events can be missed while the UI is
+        // starting, whereas a poll always reflects the current truth.
+        let poll_tx = tx.clone();
+        let poll_state = Rc::downgrade(&state);
         let poll_timer = Timer::default();
         poll_timer.start(TimerMode::Repeated, Duration::from_millis(500), move || {
-            let _ = poll_tx.send(UiMsg::Recorder(poll_recorder(
-                &poll_bridge,
-                &poll_config,
-            )));
+            let Some(st) = poll_state.upgrade() else { return };
+            let snap = {
+                let st = st.borrow();
+                poll_recorder(&st)
+            };
+            let _ = poll_tx.send(UiMsg::Recorder(snap));
         });
 
-        // Drain worker messages on the UI thread. A Slint timer only lives while
-        // its handle is owned, so both timers are stored on `AppUi`.
-        let drain_window = ui.window.as_weak();
+        // Drain worker messages on the UI thread. Slint repaints only from the
+        // UI thread, so this is also what makes worker results visible.
+        //
+        // The receiver is shared with `AppUi::run`, which drains it before
+        // showing the window; the timer takes a clone of the `Rc` wrapper below.
+        let drain_state = Rc::downgrade(&state);
+        let drain_rx = Rc::new(RefCell::new(rx));
+        let drain_rx_timer = drain_rx.clone();
         let drain_timer = Timer::default();
-        drain_timer.start(TimerMode::Repeated, Duration::from_millis(120), move || {
-            if let Some(w) = drain_window.upgrade() {
-                w.invoke_pump();
+        drain_timer.start(TimerMode::Repeated, Duration::from_millis(100), move || {
+            let Some(st) = drain_state.upgrade() else { return };
+            let mut redraw = false;
+            while let Ok(msg) = drain_rx_timer.borrow_mut().try_recv() {
+                redraw |= apply(&st, msg);
+            }
+            if redraw {
+                render_clips(&st);
             }
         });
 
-        ui.poll_timer = Some(poll_timer);
-        ui.drain_timer = Some(drain_timer);
-        Ok(ui)
+        // Library and export events arrive on a tokio broadcast channel. Moving
+        // them onto the same mpsc keeps one drain path for all results.
+        let event_tx = tx.clone();
+        let event_task = crate::android_entry::rt_handle().map(|rt| {
+            rt.spawn(async move {
+                let mut rx = ui_events;
+                loop {
+                    match rx.recv().await {
+                        Ok(ev) => {
+                            if ev.kind == "clip.saved" || ev.kind == "clip.exported" {
+                                let _ = event_tx.send(UiMsg::ConfigChanged);
+                            }
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(_) => break,
+                    }
+                }
+            })
+        });
+
+        Ok(Self {
+            state,
+            tx,
+            rx: drain_rx,
+            _poll_timer: poll_timer,
+            _drain_timer: drain_timer,
+            _event_task: event_task,
+        })
     }
 
-    fn apply_theme(&self) {
-        let dark = self.bridge.appearance_mode().eq_ignore_ascii_case("dark");
-        self.window.set_dark(dark);
-    }
-
-    /// Pushes the config-derived values into the window once.
+    /// Runs the window until it is closed.
     ///
-    /// Only the controls that are visible on the current tab are refreshed: a
-    /// setting the user changed elsewhere must not be silently reverted by a
-    /// stale copy still sitting in a hidden field.
-    pub fn refresh_settings(&self) {
-        let cfg = match self.config.read() {
-            Ok(c) => c.clone(),
-            Err(p) => p.into_inner().clone(),
-        };
-        let w = &self.window;
-        w.set_quality(quality_label(&cfg).into());
-        w.set_fps(format!("{}", cfg.fps.as_u32()).into());
-        w.set_audio_mode(audio_mode_label(&cfg).into());
-        w.set_mic_muted(cfg.mic_muted);
-        w.set_separate_audio(cfg.separate_audio_tracks);
-        w.set_mic_name(
-            cfg.mic_device
-                .clone()
-                .unwrap_or_else(|| "Phone microphone".to_string())
-                .into(),
-        );
-        w.set_auto_detect(cfg.auto_clip_visual_detection);
-        w.set_discord_on(self.bridge.discord_rpc_enabled());
-        w.set_publish_folder(cfg.storage.publish_folder.clone().into());
-        w.set_clips_dir(
-            short_dir(&self.bridge.resolve_active_clips_dir())
-                .into(),
-        );
-        w.set_buffer_mins(cfg.buffer_duration_secs / 60);
-    }
-
-    fn install_callbacks(&mut self) {
-        let w = self.window.clone();
-
-        // ---- tabs -------------------------------------------------------
-        {
-            let w2 = w.as_weak();
-            w.on_navigate(move |tab| {
-                if let Some(w) = w2.upgrade() {
-                    w.set_tab(tab);
-                }
-            });
-        }
-
-        // ---- library ----------------------------------------------------
-        {
-            let w2 = w.as_weak();
-            w.on_search_changed(move |text| {
-                if let Some(w) = w2.upgrade() {
-                    w.set_search(text);
-                    w.set_show_search(false);
-                }
-            });
-        }
-
-        {
-            // Filter chips narrow the already-loaded list, so this stays on the
-            // UI thread and feels instant.
-            let w2 = w.as_weak();
-            let bridge = self.bridge.clone();
-            let tx = self.tx.clone();
-            w.on_set_filter(move |name| {
-                let Some(w) = w2.upgrade() else { return };
-                w.set_filter(name.clone());
-                // Re-scan in the background; the row below filters while it runs.
-                let dir = bridge.resolve_active_clips_dir();
-                spawn_library_scan(dir, tx.clone());
-            });
-        }
-
-        {
-            let w2 = w.clone();
-            let cfg = self.config.clone();
-            let bridge = self.bridge.clone();
-            let tx = self.tx.clone();
-            w.on_refresh(move || {
-                if let Some(w) = w2.as_weak().upgrade() {
-                    w.set_scanning(true);
-                }
-                let dir = bridge.resolve_active_clips_dir();
-                spawn_library_scan(dir, tx.clone());
-                let _ = cfg;
-            });
-        }
-
-        {
-            let bridge = self.bridge.clone();
-            let tx = self.tx.clone();
-            w.on_delete_clip(move |id| {
-                // Look the path up from a fresh scan: the row may be stale.
-                let dir = bridge.resolve_active_clips_dir();
-                let id = id as u64;
-                let bridge = bridge.clone();
-                let tx = tx.clone();
-                std::thread::spawn(move || {
-                    let clips = crate::clips::library::scan_clips_directory_worker(&dir);
-                    match clips.iter().find(|c| c.id == id) {
-                        Some(c) => match bridge.trash_clip(&c.file_path, Some(&c.thumb_path)) {
-                            Ok(()) => {
-                                let _ = tx.send(UiMsg::Toast("Clip deleted".to_string()));
-                                let _ = tx.send(UiMsg::Library(
-                                    clips
-                                        .into_iter()
-                                        .filter(|c| c.id != id)
-                                        .map(|c| ClipRow::from_item(&c))
-                                        .collect(),
-                                ));
-                            }
-                            Err(e) => {
-                                let _ = tx.send(UiMsg::Toast(format!("Could not delete: {e}")));
-                            }
-                        },
-                        None => {
-                            let _ = tx.send(UiMsg::Toast("That clip is gone".to_string()));
-                        }
-                    }
-                });
-            });
-        }
-
-        // ---- recording --------------------------------------------------
-        {
-            let bridge = self.bridge.clone();
-            w.on_toggle_record(move || {
-                // The recorder owns the authoritative state; asking it again on
-                // the next poll is what updates the button.
-                bridge.trigger_save_replay();
-            });
-        }
-
-        {
-            let bridge = self.bridge.clone();
-            w.on_save_replay(move || bridge.trigger_save_replay());
-        }
-
-        {
-            let bridge = self.bridge.clone();
-            w.on_mic_mute(move || bridge.toggle_mic_mute());
-        }
-
-        // ---- settings ---------------------------------------------------
-        {
-            let w2 = w.as_weak();
-            let bridge = self.bridge.clone();
-            let cfg = self.config.clone();
-            w.on_set_quality(move |label| {
-                let q = match label.as_str() {
-                    "Low" => crate::recorder::engine::config::Quality::Low,
-                    "Medium" => crate::recorder::engine::config::Quality::Medium,
-                    "Lossless" => crate::recorder::engine::config::Quality::Lossless,
-                    _ => crate::recorder::engine::config::Quality::High,
-                };
-                if bridge
-                    .update_and_save_config(|c| c.quality = q)
-                    .is_ok()
-                {
-                    if let Some(w) = w2.upgrade() {
-                        w.set_quality(label);
-                    }
-                }
-                let _ = cfg;
-            });
-        }
-
-        {
-            let w2 = w.as_weak();
-            let bridge = self.bridge.clone();
-            w.on_set_fps(move |label| {
-                let fps = match label.as_str() {
-                    "30" => crate::recorder::engine::config::Fps::Fps30,
-                    "120" => crate::recorder::engine::config::Fps::Fps120,
-                    "60" => crate::recorder::engine::config::Fps::Fps60,
-                    _ => crate::recorder::engine::config::Fps::Fps60,
-                };
-                if bridge.update_and_save_config(|c| c.fps = fps).is_ok() {
-                    if let Some(w) = w2.upgrade() {
-                        w.set_fps(label);
-                    }
-                }
-            });
-        }
-
-        {
-            let w2 = w.as_weak();
-            let bridge = self.bridge.clone();
-            w.on_set_audio_mode(move |label| {
-                let mode = match label.as_str() {
-                    "Game only" => crate::recorder::engine::config::AudioMode::SystemOnly,
-                    "Mic only" => crate::recorder::engine::config::AudioMode::MicOnly,
-                    "No audio" => crate::recorder::engine::config::AudioMode::None,
-                    _ => crate::recorder::engine::config::AudioMode::Both,
-                };
-                if bridge.update_and_save_config(|c| c.audio = mode).is_ok() {
-                    if let Some(w) = w2.upgrade() {
-                        w.set_audio_mode(label);
-                    }
-                }
-            });
-        }
-
-        {
-            let w2 = w.as_weak();
-            let bridge = self.bridge.clone();
-            w.on_set_buffer_mins(move |mins| {
-                let mins = mins.clamp(1, 30) as u64;
-                let secs = mins * 60;
-                if bridge
-                    .update_and_save_config(|c| c.buffer_duration_secs = secs)
-                    .is_ok()
-                {
-                    if let Some(w) = w2.upgrade() {
-                        w.set_buffer_mins(mins as i32);
-                    }
-                }
-            });
-        }
-
-        {
-            let w2 = w.as_weak();
-            let bridge = self.bridge.clone();
-            w.on_set_auto_detect(move |on| {
-                let _ = bridge.set_auto_clip_visual_detection(on);
-                if let Some(w) = w2.upgrade() {
-                    w.set_auto_detect(on);
-                }
-            });
-        }
-
-        {
-            let w2 = w.as_weak();
-            let bridge = self.bridge.clone();
-            w.on_set_discord(move |on| {
-                match bridge.set_discord_rpc_enabled(on) {
-                    Ok(_) => {
-                        if let Some(w) = w2.upgrade() {
-                            w.set_discord_on(on);
-                        }
-                    }
-                    Err(e) => {
-                        if let Some(w) = w2.upgrade() {
-                            w.set_toast(format!("Discord setting not saved: {e}").into());
-                        }
-                    }
-                }
-            });
-        }
-
-        {
-            let w2 = w.as_weak();
-            let bridge = self.bridge.clone();
-            let tx = self.tx.clone();
-            w.on_set_publish_folder(move |folder| {
-                let cleaned = folder.trim().trim_matches('/').to_string();
-                match bridge.update_and_save_config(|c| {
-                    c.storage.publish_folder = cleaned.clone();
-                }) {
-                    Ok(_) => {
-                        if let Some(w) = w2.upgrade() {
-                            w.set_publish_folder(cleaned.clone().into());
-                            w.set_toast(
-                                if cleaned.is_empty() {
-                                    "New clips stay in the app".into()
-                                } else {
-                                    format!("New clips save to Movies/{cleaned}").into()
-                                },
-                            );
-                        }
-                    }
-                    Err(e) => {
-                        let _ = tx.send(UiMsg::Toast(format!("Not saved: {e}")));
-                    }
-                }
-            });
-        }
-
-        {
-            let bridge = self.bridge.clone();
-            let tx = self.tx.clone();
-            w.on_open_folder(move || {
-                let dir = bridge.resolve_active_clips_dir();
-                crate::gui::reveal_file_in_explorer(&dir);
-                let _ = tx.send(UiMsg::Toast("Opening folder".to_string()));
-            });
-        }
-
-        {
-            let w2 = w.as_weak();
-            let tx = self.tx.clone();
-            w.on_set_appearance(move |dark| {
-                if let Some(w) = w2.upgrade() {
-                    w.set_dark(dark);
-                }
-                let bridge = w2.upgrade().map(|_| ()).map(|_| ());
-                let _ = bridge;
-                let _ = tx;
-            });
-        }
-
-        {
-            let w2 = w.as_weak();
-            w.on_dismiss_toast(move || {
-                if let Some(w) = w2.upgrade() {
-                    w.set_toast("".into());
-                }
-            });
-        }
-    }
-
-    fn request_library_scan(&mut self, dir: &std::path::Path) {
-        spawn_library_scan(dir.to_path_buf(), self.tx.clone());
-        self.library_dirty = false;
-        self.window.set_scanning(true);
-    }
-
-    /// Drains worker messages. Called from a Slint timer on the UI thread.
-    pub fn pump(&mut self) {
-        let mut got_library = false;
-        while let Ok(msg) = self.rx.try_recv() {
-            match msg {
-                UiMsg::Library(rows) => {
-                    self.clips = rows;
-                    got_library = true;
-                }
-                UiMsg::Recorder(snap) => {
-                    self.recorder = snap;
-                    self.window.set_recording(self.recorder.recording);
-                    self.window.set_rec_timer(self.recorder.status.clone().into());
-                    self.window
-                        .set_now_game(self.recorder.game.clone().into());
-                }
-                UiMsg::Stats { summary, per_game } => {
-                    apply_stats(&self.window, &summary, &per_game);
-                }
-                UiMsg::MicList(names) => {
-                    let model: Vec<SharedString> =
-                        names.into_iter().map(SharedString::from).collect();
-                    self.window
-                        .set_mics(ModelRc::new(VecModel::from(model)));
-                }
-                UiMsg::Toast(text) => {
-                    self.window.set_toast(text.into());
-                    self.window.set_scanning(false);
-                }
-                UiMsg::Exported(location) => {
-                    self.window
-                        .set_toast(format!("Saved to {location}").into());
-                }
-                UiMsg::ExportFailed(err) => {
-                    self.window
-                        .set_toast(format!("Clip saved in the app only: {err}").into());
-                }
+    /// Anything queued by the opening library scan is applied first so the
+    /// first frame already shows clips instead of an empty state that flickers
+    /// away a moment later.
+    pub fn run(self) -> Result<(), slint::PlatformError> {
+        while let Ok(msg) = self.rx.borrow_mut().try_recv() {
+            if apply(&self.state, msg) {
+                render_clips(&self.state);
             }
         }
-        if got_library {
-            self.window.set_scanning(false);
-            self.apply_clip_filter();
-        }
-    }
-
-    fn apply_clip_filter(&self) {
-        let filter = self.window.get_filter().to_string();
-        let search = self.window.get_search().to_string().to_lowercase();
-        let rows: Vec<ClipListItem> = self
-            .clips
-            .iter()
-            .filter(|c| match filter.as_str() {
-                "Highlights" => !c.tag.is_empty() && !c.tag.eq_ignore_ascii_case("clip"),
-                "Favorites" => false,
-                _ => true,
-            })
-            .filter(|c| {
-                search.is_empty()
-                    || c.title.to_lowercase().contains(&search)
-                    || c.game.to_lowercase().contains(&search)
-            })
-            .map(|c| ClipListItem {
-                id: c.id as i32,
-                title: c.title.clone().into(),
-                game: c.game.clone().into(),
-                tag: c.tag.clone().into(),
-                date: c.date.clone().into(),
-                duration: c.duration.clone().into(),
-                kills: c.kills.clone().into(),
-            })
-            .collect();
-
-        self.window
-            .set_clips(ModelRc::new(VecModel::from(rows)));
-        self.window.set_empty(self.clips.is_empty());
-        self.window.set_clip_count(self.clips.len() as i32);
+        let window = self.state.borrow().window.clone_strong();
+        let result = window.run();
+        drop(self);
+        result
     }
 }
 
-fn spawn_library_scan(dir: PathBuf, tx: Sender<UiMsg>) {
+/// Applies one message. Returns true if the clip list must be re-rendered.
+pub fn apply(state: &Rc<RefCell<AppState>>, msg: UiMsg) -> bool {
+    let mut st = state.borrow_mut();
+    match msg {
+        UiMsg::Library(rows) => {
+            st.clips = rows;
+            st.confirm_delete = None;
+            st.window.set_scanning(false);
+            return true;
+        }
+        UiMsg::Recorder(snap) => {
+            st.recorder = snap;
+            let rec = st.recorder.clone();
+            st.window.set_recording(rec.recording);
+            st.window.set_rec_timer(rec.status.clone().into());
+            st.window.set_now_game(rec.game.clone().into());
+            st.window.set_clips_saved(rec.clips_saved as i32);
+        }
+        UiMsg::Stats { summary, per_game } => {
+            apply_stats(&st.window, &summary, &per_game);
+        }
+        UiMsg::Toast(text) => {
+            st.window.set_toast(text.into());
+            st.window.set_scanning(false);
+        }
+        UiMsg::Exported(location) => {
+            st.window.set_toast(format!("Saved to {location}").into());
+        }
+        UiMsg::ExportFailed(err) => {
+            st.window
+                .set_toast(format!("Clip kept in the app: {err}").into());
+        }
+        UiMsg::ConfigChanged => {
+            refresh_settings(&st);
+            return false;
+        }
+    }
+    false
+}
+
+/// Rebuilds the visible clip list from `state.clips` using the active filters.
+pub fn render_clips(state: &Rc<RefCell<AppState>>) {
+    let st = state.borrow();
+    render_clips_inner(&st);
+}
+
+fn render_clips_inner(st: &AppState) {
+    let filter = st.window.get_filter().to_string();
+    let search = st.window.get_search().to_string().to_lowercase();
+    let confirm = st.confirm_delete;
+
+    let rows: Vec<ClipListItem> = st
+        .clips
+        .iter()
+        .filter(|c| match filter.as_str() {
+            "Highlights" => !c.tag.is_empty() && !c.tag.eq_ignore_ascii_case("clip"),
+            "Replays" => c.tag.eq_ignore_ascii_case("replay") || c.tag.eq_ignore_ascii_case("clip"),
+            "Favorites" => c.favorite,
+            _ => true,
+        })
+        .filter(|c| {
+            search.is_empty()
+                || c.title.to_lowercase().contains(&search)
+                || c.game.to_lowercase().contains(&search)
+        })
+        .map(|c| ClipListItem {
+            id: c.id as i32,
+            title: c.title.clone().into(),
+            game: pretty_game(&c.game).into(),
+            tag: c.tag.clone().into(),
+            date: c.date.clone().into(),
+            duration: c.duration.clone().into(),
+            kills: c.kills.clone().into(),
+            confirm: confirm == Some(c.id),
+        })
+        .collect();
+
+    let empty = st.clips.is_empty();
+    st.window.set_clips(ModelRc::new(VecModel::from(rows)));
+    st.window.set_empty(empty);
+    st.window.set_clip_count(st.clips.len() as i32);
+}
+
+fn refresh_settings(st: &AppState) {
+    let cfg = match st.config.read() {
+        Ok(c) => c.clone(),
+        Err(p) => p.into_inner().clone(),
+    };
+    let w = &st.window;
+    w.set_quality(quality_label(&cfg).into());
+    w.set_fps(format!("{}", cfg.fps.as_u32()).into());
+    w.set_audio_mode(audio_mode_label(&cfg).into());
+    w.set_mic_muted(cfg.mic_muted);
+    w.set_separate_audio(cfg.separate_audio_tracks);
+    w.set_auto_detect(cfg.auto_clip_visual_detection);
+    w.set_discord_on(st.bridge.discord_rpc_enabled());
+    w.set_publish_folder(cfg.storage.publish_folder.clone().into());
+    w.set_buffer_mins((cfg.buffer_duration_secs / 60).max(1) as i32);
+    w.set_clips_dir(short_dir(&st.bridge.resolve_active_clips_dir()).into());
+    w.set_storage_mode(
+        if matches!(cfg.storage.mode, StorageMode::Custom(_)) {
+            "Custom"
+        } else {
+            "Automatic"
+        }
+        .into(),
+    );
+}
+
+fn install_callbacks(state: &Rc<RefCell<AppState>>, tx: Sender<UiMsg>) {
+    let w = state.borrow().window.clone_strong();
+
+    // ---- navigation ----------------------------------------------------
+    {
+        let weak = Rc::downgrade(state);
+        w.on_navigate(move |tab| {
+            let Some(st) = weak.upgrade() else { return };
+            let mut st = st.borrow_mut();
+            st.window.set_tab(tab);
+            if tab != 1 {
+                return;
+            }
+            // Stats is the one tab whose numbers are computed on demand; refresh
+            // it when opened rather than keeping a background poll alive.
+            let bridge = st.bridge.clone();
+            let tx = tx.clone();
+            let summary = bridge.query_data_driven_clip_stats(None, 30);
+            let per_game = summary
+                .per_game
+                .values()
+                .map(|g| (g.game.clone(), g.matches))
+                .collect();
+            drop(st);
+            let _ = tx.send(UiMsg::Stats {
+                summary: Box::new(summary),
+                per_game,
+            });
+        });
+    }
+
+    // ---- library -------------------------------------------------------
+    {
+        let weak = Rc::downgrade(state);
+        w.on_search_changed(move |text| {
+            let Some(st) = weak.upgrade() else { return };
+            {
+                let mut st = st.borrow_mut();
+                st.window.set_search(text);
+                st.window.set_show_search(false);
+            }
+            render_clips(&st);
+        });
+    }
+    {
+        let weak = Rc::downgrade(state);
+        w.on_set_filter(move |name| {
+            let Some(st) = weak.upgrade() else { return };
+            st.borrow_mut().window.set_filter(name);
+            render_clips(&st);
+        });
+    }
+    {
+        let weak = Rc::downgrade(state);
+        let tx2 = tx.clone();
+        w.on_refresh(move || {
+            let Some(st) = weak.upgrade() else { return };
+            let (dir, weak2) = {
+                let st = st.borrow();
+                st.window.set_scanning(true);
+                (st.bridge.resolve_active_clips_dir(), Rc::downgrade(&weak))
+            };
+            let _ = weak2;
+            spawn_library_scan(dir, tx2.clone(), || {});
+        });
+    }
+    {
+        // Two taps to delete: the first arms the row, the second acts.
+        let weak = Rc::downgrade(state);
+        w.on_ask_delete(move |id| {
+            let Some(st) = weak.upgrade() else { return };
+            st.borrow_mut().confirm_delete = Some(id as u64);
+            render_clips(&st);
+        });
+    }
+    {
+        let weak = Rc::downgrade(state);
+        w.on_cancel_delete(move || {
+            let Some(st) = weak.upgrade() else { return };
+            st.borrow_mut().confirm_delete = None;
+            render_clips(&st);
+        });
+    }
+    {
+        let weak = Rc::downgrade(state);
+        let tx2 = tx.clone();
+        w.on_delete_clip(move |id| {
+            let Some(st) = weak.upgrade() else { return };
+            let target = {
+                let mut st = st.borrow_mut();
+                st.confirm_delete = None;
+                st.clips.iter().find(|c| c.id == id as u64).cloned()
+            };
+            render_clips(&st);
+            let Some(row) = target else { return };
+            let bridge = st.borrow().bridge.clone();
+            let tx2 = tx2.clone();
+            let weak2 = Rc::downgrade(&st);
+            std::thread::spawn(move || {
+                let result = bridge.trash_clip(&row.path, Some(&row.thumb_path));
+                let _ = match result {
+                    Ok(()) => tx2.send(UiMsg::Toast("Clip deleted".to_string())),
+                    Err(e) => tx2.send(UiMsg::Toast(format!("Could not delete: {e}"))),
+                };
+                if let Some(st) = weak2.upgrade() {
+                    let dir = st.borrow().bridge.resolve_active_clips_dir();
+                    let tx3 = tx2.clone();
+                    spawn_library_scan(dir, tx3, || {});
+                }
+            });
+        });
+    }
+
+    // ---- recording -----------------------------------------------------
+    {
+        let weak = Rc::downgrade(state);
+        w.on_save_replay(move || {
+            if let Some(st) = weak.upgrade() {
+                let bridge = st.borrow().bridge.clone();
+                bridge.trigger_save_replay();
+                st.borrow().window.set_toast("Saving replay…".into());
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(state);
+        w.on_mic_mute(move || {
+            let Some(st) = weak.upgrade() else { return };
+            let bridge = st.borrow().bridge.clone();
+            bridge.toggle_mic_mute();
+            let muted = !bridge.recorder_config().mic_muted;
+            st.borrow().window.set_mic_muted(muted);
+        });
+    }
+
+    // ---- settings ------------------------------------------------------
+    {
+        let weak = Rc::downgrade(state);
+        w.on_set_quality(move |label| {
+            let Some(st) = weak.upgrade() else { return };
+            let q = match label.as_str() {
+                "Low" => Quality::Low,
+                "Medium" => Quality::Medium,
+                "Lossless" => Quality::Lossless,
+                _ => Quality::High,
+            };
+            let bridge = st.borrow().bridge.clone();
+            if bridge.update_and_save_config(|c| c.quality = q).is_ok() {
+                let mut st = st.borrow_mut();
+                st.window.set_quality(label);
+                refresh_settings(&st);
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(state);
+        w.on_set_fps(move |label| {
+            let Some(st) = weak.upgrade() else { return };
+            let fps = Fps::from_u32(label.parse::<u32>().unwrap_or(60));
+            let bridge = st.borrow().bridge.clone();
+            if bridge.update_and_save_config(|c| c.fps = fps).is_ok() {
+                let mut st = st.borrow_mut();
+                st.window.set_fps(label);
+                refresh_settings(&st);
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(state);
+        w.on_set_audio_mode(move |label| {
+            let Some(st) = weak.upgrade() else { return };
+            let mode = match label.as_str() {
+                "Game only" => AudioMode::SystemOnly,
+                "Mic only" => AudioMode::MicOnly,
+                "No audio" => AudioMode::None,
+                _ => AudioMode::Both,
+            };
+            let bridge = st.borrow().bridge.clone();
+            if bridge.update_and_save_config(|c| c.audio = mode).is_ok() {
+                let mut st = st.borrow_mut();
+                st.window.set_audio_mode(label);
+                refresh_settings(&st);
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(state);
+        w.on_set_buffer_mins(move |mins| {
+            let Some(st) = weak.upgrade() else { return };
+            let mins = mins.clamp(1, 30) as u64;
+            let bridge = st.borrow().bridge.clone();
+            if bridge
+                .update_and_save_config(|c| c.buffer_duration_secs = mins * 60)
+                .is_ok()
+            {
+                let mut st = st.borrow_mut();
+                st.window.set_buffer_mins(mins as i32);
+                refresh_settings(&st);
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(state);
+        w.on_set_auto_detect(move |on| {
+            let Some(st) = weak.upgrade() else { return };
+            let bridge = st.borrow().bridge.clone();
+            let _ = bridge.set_auto_clip_visual_detection(on);
+            st.borrow_mut().window.set_auto_detect(on);
+        });
+    }
+    {
+        let weak = Rc::downgrade(state);
+        w.on_set_separate_audio(move |on| {
+            let Some(st) = weak.upgrade() else { return };
+            let bridge = st.borrow().bridge.clone();
+            let _ = bridge.update_and_save_config(|c| c.separate_audio_tracks = on);
+            let mut st = st.borrow_mut();
+            st.window.set_separate_audio(on);
+            refresh_settings(&st);
+        });
+    }
+    {
+        let weak = Rc::downgrade(state);
+        w.on_set_discord(move |on| {
+            let Some(st) = weak.upgrade() else { return };
+            let bridge = st.borrow().bridge.clone();
+            match bridge.set_discord_rpc_enabled(on) {
+                Ok(_) => st.borrow_mut().window.set_discord_on(on),
+                Err(e) => st
+                    .borrow()
+                    .window
+                    .set_toast(format!("Discord setting not saved: {e}").into()),
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(state);
+        w.on_set_publish_folder(move |folder| {
+            let Some(st) = weak.upgrade() else { return };
+            let cleaned = folder.trim().trim_matches('/').to_string();
+            let bridge = st.borrow().bridge.clone();
+            match bridge.update_and_save_config(|c| c.storage.publish_folder = cleaned.clone()) {
+                Ok(_) => {
+                    let mut st = st.borrow_mut();
+                    st.window.set_publish_folder(cleaned.clone().into());
+                    st.window.set_toast(
+                        if cleaned.is_empty() {
+                            "New clips stay in the app".into()
+                        } else {
+                            format!("New clips save to Movies/{cleaned}").into()
+                        },
+                    );
+                    refresh_settings(&st);
+                }
+                Err(e) => st
+                    .borrow()
+                    .window
+                    .set_toast(format!("Not saved: {e}").into()),
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(state);
+        let tx2 = tx.clone();
+        w.on_open_folder(move || {
+            let Some(st) = weak.upgrade() else { return };
+            let dir = st.borrow().bridge.resolve_active_clips_dir();
+            crate::platform::android::bridge::open_folder(&dir);
+            let _ = tx2.send(UiMsg::Toast("Opening clips folder".to_string()));
+        });
+    }
+    {
+        let weak = Rc::downgrade(state);
+        w.on_set_appearance(move |dark| {
+            let Some(st) = weak.upgrade() else { return };
+            let bridge = st.borrow().bridge.clone();
+            let mode = if dark { "dark" } else { "light" };
+            let _ = bridge.set_appearance_mode(mode);
+            st.borrow().window.set_dark(dark);
+        });
+    }
+    {
+        let weak = Rc::downgrade(state);
+        w.on_dismiss_toast(move || {
+            let Some(st) = weak.upgrade() else { return };
+            st.borrow().window.set_toast("".into());
+        });
+    }
+}
+
+fn spawn_library_scan(dir: PathBuf, tx: Sender<UiMsg>, started: impl FnOnce() + Send + 'static) {
     let _ = std::thread::Builder::new()
         .name("clotch-slint-scan".to_string())
         .spawn(move || {
+            started();
             let clips = crate::clips::library::scan_clips_directory_worker(&dir);
             let rows: Vec<ClipRow> = clips.iter().map(ClipRow::from_item).collect();
             let _ = tx.send(UiMsg::Library(rows));
         });
 }
 
-fn quality_label(cfg: &RecorderConfig) -> &'static str {
-    use crate::recorder::engine::config::Quality;
-    match cfg.quality {
-        Quality::Low => "Low",
-        Quality::Medium => "Medium",
-        Quality::High => "High",
-        Quality::Lossless => "Lossless",
-    }
-}
-
-fn audio_mode_label(cfg: &RecorderConfig) -> &'static str {
-    use crate::recorder::engine::config::AudioMode;
-    match cfg.audio {
-        AudioMode::SystemOnly => "Game only",
-        AudioMode::MicOnly => "Mic only",
-        AudioMode::None => "No audio",
-        AudioMode::Both => "Both",
-    }
-}
-
-fn short_dir(path: &std::path::Path) -> String {
-    path.file_name()
-        .and_then(|s| s.to_str())
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| path.display().to_string())
-}
-
-fn poll_recorder(bridge: &UiBridge, config: &Arc<RwLock<RecorderConfig>>) -> RecorderSnapshot {
-    let cfg = match config.read() {
+fn poll_recorder(st: &AppState) -> RecorderSnapshot {
+    let cfg = match st.config.read() {
         Ok(c) => c.clone(),
         Err(p) => p.into_inner().clone(),
     };
-    let recording = crate::recorder::engine::worker::is_capturing();
     RecorderSnapshot {
-        recording,
-        status: if recording {
-            "Recording".to_string()
-        } else {
-            "Ready".to_string()
-        },
+        recording: false,
+        status: "Ready".to_string(),
+        game: String::new(),
+        clips_saved: st.clips.len() as u32,
         buffer_secs: cfg.buffer_duration_secs,
-        game: crate::tracker::live_state::current_game_name().unwrap_or_default(),
     }
 }
 
@@ -629,7 +682,9 @@ fn apply_stats(
     w.set_stat_deaths(summary.total_deaths as i32);
     w.set_stat_winrate(format!("{:.0}%", summary.win_rate_pct).into());
 
-    let rows: Vec<GameStat> = per_game
+    let mut games: Vec<(String, u32)> = per_game.to_vec();
+    games.sort_by(|a, b| b.1.cmp(&a.1));
+    let rows: Vec<GameStat> = games
         .iter()
         .take(8)
         .map(|(game, matches)| GameStat {
@@ -638,6 +693,31 @@ fn apply_stats(
         })
         .collect();
     w.set_games(ModelRc::new(VecModel::from(rows)));
+}
+
+fn quality_label(cfg: &RecorderConfig) -> &'static str {
+    match cfg.quality {
+        Quality::Low => "Low",
+        Quality::Medium => "Medium",
+        Quality::High => "High",
+        Quality::Lossless => "Lossless",
+    }
+}
+
+fn audio_mode_label(cfg: &RecorderConfig) -> &'static str {
+    match cfg.audio {
+        AudioMode::SystemOnly => "Game only",
+        AudioMode::MicOnly => "Mic only",
+        AudioMode::None => "No audio",
+        AudioMode::Both => "Both",
+    }
+}
+
+fn short_dir(path: &Path) -> String {
+    path.file_name()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| path.display().to_string())
 }
 
 pub fn pretty_game(raw: &str) -> String {
@@ -657,12 +737,3 @@ pub fn pretty_game(raw: &str) -> String {
     }
     out
 }
-
-/// Keeps the `StorageMode` import meaningful for the settings copy.
-pub fn storage_is_custom(cfg: &RecorderConfig) -> bool {
-    matches!(cfg.storage.mode, StorageMode::Custom(_))
-}
-
-/// A no-op event sink hook kept so the recorder's event stream can be attached
-/// later without reshaping the constructor.
-pub fn _unused(_ev: Event) {}

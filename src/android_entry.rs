@@ -11,9 +11,8 @@
 
 #![cfg(target_os = "android")]
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
-use jni::objects::JObject;
 use jni::JavaVM;
 
 use crate::core::RecorderConfig;
@@ -21,6 +20,14 @@ use crate::games;
 use crate::platform::android::bridge;
 use crate::recorder::Recorder;
 use crate::tracker::EventReader;
+
+/// Handle to the runtime, so UI plumbing that needs to spawn a task can do so
+/// without owning the runtime.
+static RT: OnceLock<tokio::runtime::Handle> = OnceLock::new();
+
+pub fn rt_handle() -> Option<tokio::runtime::Handle> {
+    RT.get().cloned()
+}
 
 /// Entry point exported to the Android loader.
 ///
@@ -41,6 +48,7 @@ pub fn android_main(app: slint::android::AndroidApp) {
             return;
         }
     };
+    let _ = RT.set(rt.handle().clone());
     let _rt_guard = rt.enter();
 
     // Publish the JVM and Activity so the capture thread can reach Java. Both
@@ -108,6 +116,7 @@ pub fn android_main(app: slint::android::AndroidApp) {
         Arc::new(ui_bridge),
         shared_config,
         clips_dir,
+        ui_events,
     ) {
         Ok(ui) => ui,
         Err(e) => {
@@ -116,7 +125,9 @@ pub fn android_main(app: slint::android::AndroidApp) {
         }
     };
 
-    ui.run();
+    if let Err(e) = ui.run() {
+        eprintln!("[ANDROID] UI stopped: {e}");
+    }
 
     cancel.cancel();
     drop(recorder);

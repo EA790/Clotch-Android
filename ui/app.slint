@@ -1,15 +1,39 @@
 // Clotch on Android.
 //
-// Layout mirrors the egui phone UI that preceded it: a header, the current
-// tab's content, and a five-cell bottom bar. Sizes are in Slint's logical
-// pixels, which already account for display density, so nothing here needs a
-// scale factor.
+// A three-tab phone UI: library, stats, settings, plus an always-present record
+// button. Colours live in the `Palette` global because Slint components cannot
+// read properties off their parent window; shared flags (active tab, filter,
+// toast) live there for the same reason.
 //
-// Colours are passed in as a theme object rather than written into each
-// element: the app keeps its exact light and dark palettes, and a single
-// conditional at the window root picks one.
+// Sizes are logical pixels. Slint already divides by display density, so a
+// 381 dpi / 1600 px phone gets a ~378 pt wide window and nothing here needs a
+// scale factor.
 
 import { VerticalBox, HorizontalBox, ScrollView } from "std-widgets.slint";
+
+global Palette {
+    in-out property <bool> dark: true;
+    in-out property <int> tab: 0;
+    in-out property <string> filter: "All";
+    in-out property <bool> scanning: false;
+    in-out property <bool> show_search: false;
+    in-out property <string> search: "";
+    in-out property <bool> recording: false;
+    in-out property <string> rec_timer: "Ready";
+    in-out property <bool> toast_visible: false;
+    in-out property <string> toast_text: "";
+
+    out property <color> bg: dark ? #0b0b0c : #f6f5f2;
+    out property <color> surface: dark ? #111113 : #ffffff;
+    out property <color> surface2: dark ? #1c1c1f : #efede8;
+    out property <color> border: dark ? #1f1f23 : #e2dfd8;
+    out property <color> text: dark ? #f4f4f6 : #161615;
+    out property <color> text2: dark ? #9ca0ab : #6b6963;
+    out property <color> text3: dark ? #686c76 : #9a978f;
+    out property <color> accent: dark ? #2563eb : #2b5ce6;
+    out property <color> success: dark ? #22c55e : #16a34a;
+    out property <color> danger: dark ? #e45448 : #c23b2a;
+}
 
 export struct ClipListItem {
     id: int,
@@ -19,6 +43,7 @@ export struct ClipListItem {
     date: string,
     duration: string,
     kills: string,
+    confirm: bool,
 }
 
 export struct GameStat {
@@ -26,28 +51,515 @@ export struct GameStat {
     matches: int,
 }
 
+// ---------------------------------------------------------------- primitives
+
+component Rule inherits Rectangle {
+    height: 1px;
+    background: Palette.border;
+}
+
+component Pill inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    in property <bool> solid: false;
+    callback clicked();
+    height: 30px;
+    width: Math.max(52px, caption.preferred-width + 24px);
+    border-radius: 15px;
+    background: active ? Palette.accent : (solid ? Palette.surface2 : transparent);
+    border-width: 1px;
+    border-color: active ? Palette.accent : Palette.border;
+    caption := Text {
+        text: label;
+        color: active ? #ffffff : Palette.text2;
+        font-size: 12px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+component GhostButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    in property <bool> danger: false;
+    callback clicked();
+    height: 32px;
+    width: Math.max(60px, caption.preferred-width + 26px);
+    border-radius: 8px;
+    background: primary ? Palette.accent : (danger ? transparent : Palette.surface2);
+    border-width: danger ? 1px : 0px;
+    border-color: danger ? Palette.danger : transparent;
+    caption := Text {
+        text: label;
+        font-size: 13px;
+        font-weight: 600;
+        color: primary ? #ffffff : (danger ? Palette.danger : Palette.text);
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+component SectionLabel inherits Text {
+    color: Palette.text3;
+    font-size: 11px;
+    font-weight: 700;
+    height: 26px;
+    vertical-alignment: end;
+}
+
+// -------------------------------------------------------------------- header
+
+component AppHeader inherits Rectangle {
+    height: 54px;
+    background: Palette.bg;
+    in property <string> title;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 14px;
+        spacing: 8px;
+        vertical-alignment: center;
+        Text {
+            text: root.title;
+            color: Palette.text;
+            font-size: 21px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+        Rectangle { horizontal-stretch: 1; background: transparent; }
+        Rectangle {
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: Palette.recording ? Palette.danger : Palette.text3;
+        }
+        Text {
+            text: Palette.rec_timer;
+            color: Palette.recording ? Palette.danger : Palette.text3;
+            font-size: 12px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// --------------------------------------------------------------------- clips
+
+component ClipCard inherits Rectangle {
+    in property <ClipListItem> item;
+    callback play();
+    callback ask_delete();
+    callback really_delete();
+    callback cancel_delete();
+
+    height: 76px;
+    border-radius: 10px;
+    background: Palette.surface;
+    border-width: 1px;
+    border-color: Palette.border;
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 8px;
+        spacing: 10px;
+        vertical-alignment: center;
+
+        Rectangle {
+            width: 72px;
+            height: 48px;
+            border-radius: 7px;
+            background: Palette.surface2;
+            Text {
+                text: "▶";
+                color: Palette.text2;
+                font-size: 16px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            TouchArea { clicked => { root.play(); } }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 3px;
+            vertical-alignment: center;
+            Text {
+                text: root.item.title;
+                color: Palette.text;
+                font-size: 14px;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: root.item.game + " · " + root.item.date;
+                color: Palette.text3;
+                font-size: 11.5px;
+                overflow: elide;
+            }
+        }
+
+        Text {
+            text: root.item.duration;
+            color: Palette.text2;
+            font-size: 11.5px;
+            vertical-alignment: center;
+        }
+
+        // Armed state: confirm removes, the other button cancels.
+        Rectangle {
+            width: 30px;
+            height: 30px;
+            border-radius: 8px;
+            background: Palette.danger;
+            visible: root.item.confirm;
+            Text {
+                text: "✓";
+                color: #ffffff;
+                font-size: 14px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            TouchArea { clicked => { root.really_delete(); } }
+        }
+        Rectangle {
+            width: 30px;
+            height: 30px;
+            border-radius: 8px;
+            background: transparent;
+            Text {
+                text: root.item.confirm ? "⨯" : "🗑";
+                color: root.item.confirm ? Palette.text2 : Palette.text3;
+                font-size: 14px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            TouchArea {
+                clicked => {
+                    if (root.item.confirm) { root.cancel_delete(); }
+                    else { root.ask_delete(); }
+                }
+            }
+        }
+    }
+}
+
+component FilterBar inherits Rectangle {
+    height: 38px;
+    background: Palette.bg;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 6px;
+        vertical-alignment: center;
+        for opt in ["All", "Highlights", "Replays"] : Pill {
+            label: opt;
+            active: Palette.filter == opt;
+            clicked => { Palette.filter = opt; }
+        }
+        Rectangle { horizontal-stretch: 1; background: transparent; }
+        Pill {
+            label: "Search";
+            solid: true;
+            active: Palette.show_search;
+            clicked => { Palette.show_search = !Palette.show_search; }
+        }
+    }
+}
+
+component EmptyState inherits Rectangle {
+    background: transparent;
+    VerticalLayout {
+        alignment: center;
+        spacing: 8px;
+        padding-left: 28px;
+        padding-right: 28px;
+        Text {
+            text: Palette.scanning ? "Scanning for clips…" : "No clips yet";
+            color: Palette.text2;
+            font-size: 15px;
+            font-weight: 600;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: Palette.scanning
+                ? "This only takes a moment."
+                : "Play a game, then save a replay with the button below.";
+            color: Palette.text3;
+            font-size: 12px;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+}
+
+// --------------------------------------------------------------------- stats
+
+component StatTile inherits Rectangle {
+    in property <string> value;
+    in property <string> label;
+    height: 58px;
+    border-radius: 9px;
+    background: Palette.surface;
+    border-width: 1px;
+    border-color: Palette.border;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        vertical-alignment: center;
+        Text {
+            text: root.value;
+            color: Palette.text;
+            font-size: 20px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+        Rectangle { horizontal-stretch: 1; background: transparent; }
+        Text {
+            text: root.label;
+            color: Palette.text3;
+            font-size: 11px;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+        }
+    }
+}
+
+// ------------------------------------------------------------------ settings
+
+component ToggleRow inherits Rectangle {
+    in property <string> label;
+    in property <string> hint: "";
+    in property <bool> on: false;
+    callback toggled(bool);
+    height: hint == "" ? 48px : 60px;
+    background: transparent;
+    HorizontalLayout {
+        spacing: 10px;
+        vertical-alignment: center;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 1px;
+            alignment: center;
+            Text {
+                text: root.label;
+                color: Palette.text;
+                font-size: 14px;
+                font-weight: 500;
+            }
+            Text {
+                text: root.hint;
+                color: Palette.text3;
+                font-size: 11.5px;
+                visible: root.hint != "";
+            }
+        }
+        Rectangle {
+            width: 44px;
+            height: 26px;
+            border-radius: 13px;
+            background: root.on ? Palette.success : Palette.surface2;
+            border-width: 1px;
+            border-color: root.on ? Palette.success : Palette.border;
+            Rectangle {
+                width: 20px;
+                height: 20px;
+                y: 2px;
+                x: root.on ? 21px : 2px;
+                border-radius: 10px;
+                background: #ffffff;
+                animate x { duration: 120ms; easing: ease-out; }
+            }
+            TouchArea { clicked => { root.toggled(!root.on); } }
+        }
+    }
+}
+
+component ChoiceRow inherits Rectangle {
+    in property <string> label;
+    in property <string> hint: "";
+    in property <[string]> options;
+    in property <string> value;
+    callback picked(string);
+    height: 74px;
+    background: transparent;
+    VerticalLayout {
+        spacing: 8px;
+        alignment: center;
+        VerticalLayout {
+            spacing: 1px;
+            Text {
+                text: root.label;
+                color: Palette.text;
+                font-size: 14px;
+                font-weight: 500;
+            }
+            Text {
+                text: root.hint;
+                color: Palette.text3;
+                font-size: 11.5px;
+                visible: root.hint != "";
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            for opt in root.options : Pill {
+                label: opt;
+                active: root.value == opt;
+                clicked => { root.picked(opt); }
+            }
+            Rectangle { horizontal-stretch: 1; background: transparent; }
+        }
+    }
+}
+
+component FolderRow inherits Rectangle {
+    in property <string> label;
+    in property <string> hint;
+    in property <string> value;
+    in property <string> prefix;
+    callback edited(string);
+    height: 58px;
+    background: transparent;
+    HorizontalLayout {
+        spacing: 8px;
+        vertical-alignment: center;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 1px;
+            alignment: center;
+            Text { text: root.label; color: Palette.text; font-size: 14px; font-weight: 500; }
+            Text { text: root.hint; color: Palette.text3; font-size: 11.5px; overflow: elide; }
+        }
+        Text {
+            text: root.prefix;
+            color: Palette.text3;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            width: 96px;
+            height: 30px;
+            border-radius: 7px;
+            background: Palette.surface2;
+            border-width: 1px;
+            border-color: Palette.border;
+            TextInput {
+                x: 8px;
+                width: parent.width - 16px;
+                height: parent.height;
+                text: root.value;
+                color: Palette.text;
+                font-size: 13px;
+                single-line: true;
+                accepted => { root.edited(text); }
+                edited => { }
+            }
+        }
+    }
+}
+
+component Card inherits Rectangle {
+    border-radius: 10px;
+    background: Palette.surface;
+    border-width: 1px;
+    border-color: Palette.border;
+    VerticalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 0px;
+        @children
+    }
+}
+
+// ------------------------------------------------------------------ nav bar
+
+component NavBar inherits Rectangle {
+    height: 58px;
+    background: Palette.surface;
+    border-width: 1px;
+    border-color: Palette.border;
+    callback go(int);
+    callback record();
+    HorizontalLayout {
+        for idx in [0, 1, 2] : Rectangle {
+            horizontal-stretch: 1;
+            background: transparent;
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: idx == 0 ? "▤" : (idx == 1 ? "▦" : "⚙");
+                    font-size: 17px;
+                    color: Palette.tab == idx ? Palette.accent : Palette.text3;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: idx == 0 ? "Clips" : (idx == 1 ? "Stats" : "Settings");
+                    font-size: 10.5px;
+                    font-weight: Palette.tab == idx ? 700 : 500;
+                    color: Palette.tab == idx ? Palette.accent : Palette.text3;
+                    horizontal-alignment: center;
+                }
+            }
+            TouchArea { clicked => { root.go(idx); } }
+        }
+        // Record always visible: it is the action a phone is for.
+        Rectangle {
+            horizontal-stretch: 1;
+            background: transparent;
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                Rectangle {
+                    width: 38px;
+                    height: 28px;
+                    border-radius: 9px;
+                    background: Palette.recording ? Palette.danger : Palette.accent;
+                    Text {
+                        text: Palette.recording ? "■" : "◉";
+                        color: #ffffff;
+                        font-size: 12px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                Text {
+                    text: "Save clip";
+                    font-size: 10.5px;
+                    font-weight: 600;
+                    color: Palette.recording ? Palette.danger : Palette.text2;
+                    horizontal-alignment: center;
+                }
+            }
+            TouchArea { clicked => { root.record(); } }
+        }
+    }
+}
+
+// --------------------------------------------------------------------- window
+
 export component AppWindow inherits Window {
     title: "Clotch";
-    background: dark ? #0b0b0c : #f6f5f2;
+    background: Palette.bg;
+    in-out property <bool> dark <=> Palette.dark;
 
-    in property <bool> dark: true;
+    in-out property <string> filter <=> Palette.filter;
+    in-out property <bool> scanning <=> Palette.scanning;
+    in-out property <bool> show_search <=> Palette.show_search;
+    in-out property <string> search <=> Palette.search;
+    in-out property <bool> recording <=> Palette.recording;
+    in-out property <string> rec_timer <=> Palette.rec_timer;
 
-    // 0 Clips, 1 Stats, 2 Settings
-    in-out property <int> tab: 0;
-    in-out property <string> filter: "All";
-    in-out property <string> search: "";
-    in-out property <bool> show_search: false;
-    in-out property <bool> scanning: false;
+    in-out property <int> tab <=> Palette.tab;
     in-out property <bool> empty: false;
     in-out property <int> clip_count: 0;
-
     in-out property <[ClipListItem]> clips: [];
     in-out property <[GameStat]> games: [];
 
-    // recorder
-    in-out property <bool> recording: false;
-    in-out property <string> rec_timer: "Ready";
     in-out property <string> now_game: "";
+    in-out property <int> clips_saved: 0;
 
     // settings
     in-out property <string> quality: "High";
@@ -55,15 +567,14 @@ export component AppWindow inherits Window {
     in-out property <string> audio_mode: "Both";
     in-out property <bool> mic_muted: false;
     in-out property <bool> separate_audio: true;
-    in-out property <string> mic_name: "Phone microphone";
-    in-out property <[string]> mics: [];
     in-out property <bool> auto_detect: true;
     in-out property <bool> discord_on: true;
     in-out property <string> publish_folder: "Clotch";
     in-out property <string> clips_dir: "";
+    in-out property <string> storage_mode: "Automatic";
     in-out property <int> buffer_mins: 2;
 
-    // telemetry summary
+    // stats
     in-out property <int> stat_matches: 0;
     in-out property <int> stat_wins: 0;
     in-out property <int> stat_losses: 0;
@@ -72,26 +583,13 @@ export component AppWindow inherits Window {
     in-out property <string> stat_kd: "0.00";
     in-out property <string> stat_winrate: "0%";
 
-    in-out property <string> toast: "";
-
-    // palette, resolved once per frame from `dark`
-    property <color> c_bg: dark ? #0b0b0c : #f6f5f2;
-    property <color> c_surface: dark ? #111113 : #ffffff;
-    property <color> c_surface2: dark ? #1c1c1f : #efede8;
-    property <color> c_border: dark ? #1f1f23 : #e2dfd8;
-    property <color> c_text: dark ? #f4f4f6 : #161615;
-    property <color> c_text2: dark ? #9ca0ab : #6b6963;
-    property <color> c_text3: dark ? #686c76 : #9a978f;
-    property <color> c_accent: dark ? #2563eb : #2b5ce6;
-    property <color> c_success: dark ? #22c55e : #16a34a;
-    property <color> c_danger: dark ? #e45448 : #c23b2a;
-
     callback navigate(int);
     callback set_filter(string);
     callback search_changed(string);
     callback refresh();
+    callback ask_delete(int);
+    callback cancel_delete();
     callback delete_clip(int);
-    callback toggle_record();
     callback save_replay();
     callback mic_mute();
     callback set_quality(string);
@@ -99,550 +597,76 @@ export component AppWindow inherits Window {
     callback set_audio_mode(string);
     callback set_buffer_mins(int);
     callback set_auto_detect(bool);
+    callback set_separate_audio(bool);
     callback set_discord(bool);
     callback set_publish_folder(string);
     callback open_folder();
     callback set_appearance(bool);
     callback dismiss_toast();
 
-    // ---- shared bits -------------------------------------------------------
-
-    component Rule inherits Rectangle {
-        height: 1px;
-        background: c_border;
-    }
-
-    component Pill inherits Rectangle {
-        in property <string> label;
-        in property <bool> active: false;
-        in property <bool> enabled: true;
-        height: 30px;
-        width: Math.max(56px, text.preferred-width + 26px);
-        border-radius: 15px;
-        background: active ? c_accent : (transparent ? #00000000 : c_surface2);
-        border-width: 1px;
-        border-color: active ? c_accent : c_border;
-        opacity: enabled ? 1 : 0.45;
-        text := Text {
-            text: root.active ? (root.label == "" ? "" : root.label) : root.label;
-            color: root.active ? #ffffff : c_text2;
-            font-size: 12px;
-            font-weight: 600;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-        in-out property <bool> transparent: false;
-    }
-
-    component GhostButton inherits Rectangle {
-        in property <string> label;
-        in property <bool> primary: false;
-        in property <bool> danger: false;
-        height: 32px;
-        width: Math.max(64px, inner.preferred-width + 28px);
-        border-radius: 8px;
-        background: primary ? c_accent : (danger ? #00000000 : c_surface2);
-        border-width: danger ? 1px : 0px;
-        border-color: danger ? c_danger : transparent;
-        inner := Text {
-            text: label;
-            font-size: 13px;
-            font-weight: 600;
-            color: primary ? #ffffff : (danger ? c_danger : c_text);
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-    }
-
-    component ToggleRow inherits Rectangle {
-        in property <string> label;
-        in property <string> hint: "";
-        in property <bool> on: false;
-        callback toggled(bool);
-        height: hint == "" ? 46px : 58px;
-        background: transparent;
-        VerticalLayout {
-            padding: 0px;
-            spacing: 2px;
-            alignment: space-between;
-            states-row := HorizontalLayout {
-                spacing: 10px;
-                vertical-alignment: center;
-                VerticalLayout {
-                    spacing: 1px;
-                    alignment: center;
-                    Text {
-                        text: root.label;
-                        color: c_text;
-                        font-size: 14px;
-                        font-weight: 500;
-                    }
-                    Text {
-                        text: root.hint;
-                        color: c_text3;
-                        font-size: 11.5px;
-                        visible: root.hint != "";
-                    }
-                }
-                Rectangle { horizontal-stretch: 1; background: transparent; }
-                switch := Rectangle {
-                    width: 44px;
-                    height: 26px;
-                    border-radius: 13px;
-                    background: root.on ? c_success : c_surface2;
-                    border-width: 1px;
-                    border-color: root.on ? c_success : c_border;
-                    Rectangle {
-                        width: 20px;
-                        height: 20px;
-                        y: 2px;
-                        x: root.on ? 21px : 2px;
-                        border-radius: 10px;
-                        background: #ffffff;
-                        animate x { duration: 120ms; easing: ease-out; }
-                    }
-                    TouchArea {
-                        clicked => { root.toggled(!root.on); }
-                    }
-                }
-            }
-        }
-    }
-
-    component ChoiceRow inherits Rectangle {
-        in property <string> label;
-        in property <string> hint: "";
-        in property <[string]> options;
-        in property <string> value;
-        callback picked(string);
-        height: 74px;
-        background: transparent;
-        VerticalLayout {
-            spacing: 8px;
-            alignment: center;
-            VerticalLayout {
-                spacing: 1px;
-                Text {
-                    text: root.label;
-                    color: c_text;
-                    font-size: 14px;
-                    font-weight: 500;
-                }
-                Text {
-                    text: root.hint;
-                    color: c_text3;
-                    font-size: 11.5px;
-                    visible: root.hint != "";
-                }
-            }
-            HorizontalLayout {
-                spacing: 7px;
-                for opt in root.options : Pill {
-                    label: opt;
-                    active: root.value == opt;
-                    clicked => { root.picked(opt); }
-                }
-                Rectangle { horizontal-stretch: 1; background: transparent; }
-            }
-        }
-    }
-
-    component SectionLabel inherits Text {
-        color: c_text3;
-        font-size: 11px;
-        font-weight: 700;
-        height: 28px;
-        vertical-alignment: end;
-    }
-
-    // ---- header ------------------------------------------------------------
-
-    component AppHeader inherits Rectangle {
-        height: 56px;
-        background: c_bg;
-        HorizontalLayout {
-            padding-left: 16px;
-            padding-right: 12px;
-            spacing: 8px;
-            vertical-alignment: center;
-            Text {
-                text: root.tab == 0 ? "Clips" : (root.tab == 1 ? "Stats" : "Settings");
-                color: c_text;
-                font-size: 21px;
-                font-weight: 650;
-                vertical-alignment: center;
-            }
-            Rectangle { horizontal-stretch: 1; background: transparent; }
-            // record dot
-            Rectangle {
-                width: 8px;
-                height: 8px;
-                border-radius: 4px;
-                background: root.recording ? c_danger : c_text3;
-                animate background { duration: 200ms; }
-            }
-            Text {
-                text: root.rec_timer;
-                color: root.recording ? c_danger : c_text3;
-                font-size: 12px;
-                font-weight: 600;
-                vertical-alignment: center;
-            }
-        }
-    }
-
-    // ---- clips tab ---------------------------------------------------------
-
-    component ClipCard inherits Rectangle {
-        in property <ClipListItem> item;
-        in property <bool> confirm: false;
-        callback play();
-        callback ask_delete();
-        callback really_delete();
-        callback cancel_delete();
-        height: 76px;
-        border-radius: 10px;
-        background: c_surface;
-        border-width: 1px;
-        border-color: c_border;
-
-        HorizontalLayout {
-            padding-left: 12px;
-            padding-right: 10px;
-            spacing: 11px;
-            vertical-alignment: center;
-
-            // thumbnail placeholder: a play glyph on a darker tile, matching the
-            // real thumbnails' footprint so the list does not reflow when they
-            // arrive.
-            Rectangle {
-                width: 74px;
-                height: 50px;
-                border-radius: 7px;
-                background: c_surface2;
-                Text {
-                    text: "▶";
-                    color: c_text2;
-                    font-size: 17px;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-                TouchArea { clicked => { root.play(); } }
-            }
-
-            VerticalLayout {
-                spacing: 3px;
-                vertical-alignment: center;
-                Text {
-                    text: root.item.title;
-                    color: c_text;
-                    font-size: 14px;
-                    font-weight: 600;
-                    overflow: elide;
-                }
-                Text {
-                    text: root.item.game + " · " + root.item.date;
-                    color: c_text3;
-                    font-size: 11.5px;
-                    overflow: elide;
-                }
-            }
-
-            Rectangle { horizontal-stretch: 1; background: transparent; }
-
-            Text {
-                text: root.item.duration;
-                color: c_text2;
-                font-size: 11.5px;
-                vertical-alignment: center;
-                visible: !root.confirm;
-            }
-
-            Rectangle {
-                width: 32px;
-                height: 32px;
-                border-radius: 8px;
-                background: root.confirm ? c_danger : transparent;
-                visible: root.confirm;
-                Text {
-                    text: "✓";
-                    color: #ffffff;
-                    font-size: 14px;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-                TouchArea { clicked => { root.really_delete(); } }
-            }
-            Rectangle {
-                width: 32px;
-                height: 32px;
-                border-radius: 8px;
-                background: transparent;
-                Text {
-                    text: root.confirm ? "×" : "🗑";
-                    color: root.confirm ? c_text2 : c_text3;
-                    font-size: 14px;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-                TouchArea { clicked => { if (root.confirm) { root.cancel_delete(); } else { root.ask_delete(); } } }
-            }
-        }
-    }
-
-    component FilterBar inherits Rectangle {
-        height: 40px;
-        background: c_bg;
-        HorizontalLayout {
-            padding-left: 12px;
-            padding-right: 12px;
-            spacing: 6px;
-            vertical-alignment: center;
-            for opt in ["All", "Highlights", "Replays", "Favorites"] : Pill {
-                label: opt;
-                active: root.filter == opt;
-                clicked => { root.set_filter(opt); }
-            }
-            Rectangle { horizontal-stretch: 1; background: transparent; }
-            Pill {
-                label: "Search";
-                active: root.show_search;
-                clicked => { root.show_search = !root.show_search; }
-            }
-        }
-    }
-
-    component SearchBar inherits Rectangle {
-        height: 44px;
-        background: c_bg;
-        visible: root.show_search;
-        Rectangle {
-            x: 12px;
-            width: parent.width - 24px;
-            height: 34px;
-            border-radius: 8px;
-            background: c_surface2;
-            border-width: 1px;
-            border-color: c_border;
-            HorizontalLayout {
-                padding-left: 10px;
-                padding-right: 8px;
-                vertical-alignment: center;
-                Text {
-                    text: "Search clips";
-                    color: c_text3;
-                    font-size: 13px;
-                }
-                TextInput {
-                    horizontal-stretch: 1;
-                    text: root.search;
-                    color: c_text;
-                    font-size: 13px;
-                    single-line: true;
-                    edited(text) => { root.search_changed(text); }
-                    accepted(text) => { root.search_changed(text); }
-                }
-            }
-        }
-    }
-
-    component EmptyState inherits Rectangle {
-        background: transparent;
-        VerticalLayout {
-            alignment: center;
-            spacing: 6px;
-            Text {
-                text: root.scanning ? "Scanning for clips…" : "No clips yet";
-                color: c_text2;
-                font-size: 15px;
-                font-weight: 600;
-                horizontal-alignment: center;
-            }
-            Text {
-                text: root.scanning
-                    ? "This only takes a moment."
-                    : "Play a game, then save a replay with the button below.";
-                color: c_text3;
-                font-size: 12px;
-                horizontal-alignment: center;
-                wrap: word-wrap;
-            }
-        }
-    }
-
-    // ---- stats tab ---------------------------------------------------------
-
-    component StatTile inherits Rectangle {
-        in property <string> value;
-        in property <string> label;
-        height: 62px;
-        border-radius: 9px;
-        background: c_surface;
-        border-width: 1px;
-        border-color: c_border;
-        HorizontalLayout {
-            padding-left: 11px;
-            padding-right: 8px;
-            vertical-alignment: center;
-            Text {
-                text: root.value;
-                color: c_text;
-                font-size: 21px;
-                font-weight: 650;
-                vertical-alignment: center;
-            }
-            Rectangle { horizontal-stretch: 1; background: transparent; }
-            Text {
-                text: root.label;
-                color: c_text3;
-                font-size: 11px;
-                vertical-alignment: center;
-                horizontal-alignment: right;
-            }
-        }
-    }
-
-    // ---- settings rows -----------------------------------------------------
-
-    component TextRow inherits Rectangle {
-        in property <string> label;
-        in property <string> hint;
-        in property <string> value;
-        callback edited(string);
-        height: 54px;
-        background: transparent;
-        HorizontalLayout {
-            spacing: 10px;
-            vertical-alignment: center;
-            VerticalLayout {
-                horizontal-stretch: 1;
-                spacing: 1px;
-                alignment: center;
-                Text { text: root.label; color: c_text; font-size: 14px; font-weight: 500; }
-                Text { text: root.hint; color: c_text3; font-size: 11.5px; }
-            }
-            Text {
-                text: "Movies/";
-                color: c_text3;
-                font-size: 12px;
-                vertical-alignment: center;
-            }
-            Rectangle {
-                width: 112px;
-                height: 30px;
-                border-radius: 7px;
-                background: c_surface2;
-                border-width: 1px;
-                border-color: c_border;
-                field := TextInput {
-                    x: 8px;
-                    width: parent.width - 16px;
-                    height: parent.height;
-                    text: root.value;
-                    color: c_text;
-                    font-size: 13px;
-                    single-line: true;
-                    accepted(t) => { root.edited(t); }
-                }
-            }
-        }
-    }
-
-    // ---- bottom bar --------------------------------------------------------
-
-    component NavBar inherits Rectangle {
-        height: 58px;
-        background: c_surface;
-        border-width: 1px;
-        border-color: c_border;
-        HorizontalLayout {
-            for tab-index in [0, 1, 2] : Rectangle {
-                horizontal-stretch: 1;
-                background: transparent;
-                VerticalLayout {
-                    alignment: center;
-                    spacing: 3px;
-                    Text {
-                        text: tab-index == 0 ? "▤" : (tab-index == 1 ? "▦" : "⚙");
-                        font-size: 17px;
-                        color: root.tab == tab-index ? c_accent : c_text3;
-                        horizontal-alignment: center;
-                    }
-                    Text {
-                        text: tab-index == 0 ? "Clips" : (tab-index == 1 ? "Stats" : "Settings");
-                        font-size: 10.5px;
-                        font-weight: root.tab == tab-index ? 700 : 500;
-                        color: root.tab == tab-index ? c_accent : c_text3;
-                        horizontal-alignment: center;
-                    }
-                }
-                TouchArea {
-                    clicked => { root.navigate(tab-index); }
-                }
-            }
-            // Record is the one action a phone needs at all times, so it gets
-            // its own prominent cell rather than living inside a tab.
-            Rectangle {
-                horizontal-stretch: 1;
-                background: transparent;
-                VerticalLayout {
-                    alignment: center;
-                    spacing: 2px;
-                    Rectangle {
-                        width: 40px;
-                        height: 30px;
-                        border-radius: 9px;
-                        background: root.recording ? c_danger : c_accent;
-                        Text {
-                            text: root.recording ? "■" : "◉";
-                            color: #ffffff;
-                            font-size: 13px;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                        }
-                    }
-                    Text {
-                        text: root.recording ? "Stop" : "Record";
-                        font-size: 10.5px;
-                        font-weight: 600;
-                        color: root.recording ? c_danger : c_text2;
-                        horizontal-alignment: center;
-                    }
-                }
-                TouchArea {
-                    clicked => { root.toggle_record(); }
-                }
-            }
-        }
-    }
-
-    // ---- root layout -------------------------------------------------------
+    // Mirror the toast into the global so components and the overlay agree.
+    in-out property <string> toast <=> Palette.toast_text;
 
     VerticalLayout {
         spacing: 0px;
-        AppHeader { }
 
+        AppHeader {
+            title: root.tab == 0 ? "Clips" : (root.tab == 1 ? "Stats" : "Settings");
+        }
+
+        // ---- library ----------------------------------------------------
         if root.tab == 0 : VerticalLayout {
             spacing: 0px;
             FilterBar { }
-            SearchBar { }
+            if root.show_search : Rectangle {
+                height: 44px;
+                background: Palette.bg;
+                Rectangle {
+                    x: 12px;
+                    width: parent.width - 24px;
+                    height: 34px;
+                    border-radius: 8px;
+                    background: Palette.surface2;
+                    border-width: 1px;
+                    border-color: Palette.border;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        vertical-alignment: center;
+                        TextInput {
+                            horizontal-stretch: 1;
+                            text: Palette.search;
+                            color: Palette.text;
+                            font-size: 13px;
+                            single-line: true;
+                            edited => { root.search_changed(text); }
+                            accepted => { root.search_changed(text); }
+                        }
+                    }
+                }
+            }
             VerticalLayout {
                 padding-left: 12px;
                 padding-right: 12px;
                 padding-top: 4px;
-                if root.empty || root.clips.length == 0 : EmptyState { }
-                if !root.empty && root.clips.length > 0 : ScrollView {
+                if root.clips.length == 0 : EmptyState { }
+                if root.clips.length > 0 : ScrollView {
                     VerticalLayout {
                         spacing: 8px;
                         padding-bottom: 12px;
-                        for clip-row in root.clips : ClipCard {
-                            item: clip-row;
+                        for row in root.clips : ClipCard {
+                            item: row;
+                            play => { }
+                            ask_delete => { root.ask_delete(row.id); }
+                            really_delete => { root.delete_clip(row.id); }
+                            cancel_delete => { root.cancel_delete(); }
                         }
                     }
                 }
             }
         }
 
+        // ---- stats ------------------------------------------------------
         if root.tab == 1 : ScrollView {
             VerticalLayout {
                 padding: 14px;
@@ -651,189 +675,190 @@ export component AppWindow inherits Window {
                 HorizontalLayout {
                     spacing: 8px;
                     StatTile { value: root.stat_matches; label: "Matches"; horizontal-stretch: 1; }
-                    StatTile { value: root.stat_wins; label: "Wins"; horizontal-stretch: 1; }
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    StatTile { value: root.stat_losses; label: "Losses"; horizontal-stretch: 1; }
-                    StatTile { value: root.stat_wins; label: "Wins"; horizontal-stretch: 1; }
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    StatTile { value: root.stat_kd; label: "K/D"; horizontal-stretch: 1; }
                     StatTile { value: root.stat_winrate; label: "Win rate"; horizontal-stretch: 1; }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    StatTile { value: root.stat_wins; label: "Wins"; horizontal-stretch: 1; }
+                    StatTile { value: root.stat_losses; label: "Losses"; horizontal-stretch: 1; }
                 }
                 HorizontalLayout {
                     spacing: 8px;
                     StatTile { value: root.stat_kills; label: "Kills"; horizontal-stretch: 1; }
                     StatTile { value: root.stat_deaths; label: "Deaths"; horizontal-stretch: 1; }
                 }
+                HorizontalLayout {
+                    spacing: 8px;
+                    StatTile { value: root.stat_kd; label: "K/D"; horizontal-stretch: 1; }
+                    StatTile { value: root.clip_count; label: "Clips"; horizontal-stretch: 1; }
+                }
                 SectionLabel { text: "BY GAME"; }
+                if root.games.length == 0 : Text {
+                    text: "No matches recorded yet.";
+                    color: Palette.text3;
+                    font-size: 12.5px;
+                }
                 for g in root.games : Rectangle {
                     height: 40px;
                     border-radius: 8px;
-                    background: c_surface;
+                    background: Palette.surface;
                     border-width: 1px;
-                    border-color: c_border;
+                    border-color: Palette.border;
                     HorizontalLayout {
                         padding-left: 12px;
                         padding-right: 12px;
                         vertical-alignment: center;
-                        Text { text: g.name; color: c_text; font-size: 13.5px; }
+                        Text { text: g.name; color: Palette.text; font-size: 13.5px; }
                         Rectangle { horizontal-stretch: 1; background: transparent; }
-                        Text { text: g.matches + " clips"; color: c_text3; font-size: 12px; }
+                        Text { text: g.matches + " clips"; color: Palette.text3; font-size: 12px; }
                     }
                 }
             }
         }
 
+        // ---- settings ---------------------------------------------------
         if root.tab == 2 : ScrollView {
             VerticalLayout {
-                padding-left: 16px;
-                padding-right: 16px;
-                padding-bottom: 20px;
-                spacing: 12px;
+                padding-left: 14px;
+                padding-right: 14px;
+                padding-bottom: 24px;
+                spacing: 10px;
 
                 SectionLabel { text: "RECORDING"; }
-                Rectangle {
-                    border-radius: 10px;
-                    background: c_surface;
-                    border-width: 1px;
-                    border-color: c_border;
-                    VerticalLayout {
-                        padding-left: 12px;
-                        padding-right: 12px;
-                        ChoiceRow {
-                            label: "Quality";
-                            options: ["Low", "Medium", "High", "Lossless"];
-                            value: root.quality;
-                            picked(v) => { root.set_quality(v); }
-                        }
-                        Rule { }
-                        ChoiceRow {
-                            label: "Frame rate";
-                            options: ["30", "60", "120"];
-                            value: root.fps;
-                            picked(v) => { root.set_fps(v); }
-                        }
-                        Rule { }
-                        ChoiceRow {
-                            label: "Audio";
-                            hint: "What gets recorded";
-                            options: ["Both", "Game only", "Mic only", "No audio"];
-                            value: root.audio_mode;
-                            picked(v) => { root.set_audio_mode(v); }
+                Card {
+                    ChoiceRow {
+                        label: "Quality";
+                        options: ["Low", "Medium", "High", "Lossless"];
+                        value: root.quality;
+                        picked(v) => { root.set_quality(v); }
+                    }
+                    Rule { }
+                    ChoiceRow {
+                        label: "Frame rate";
+                        options: ["30", "60", "120"];
+                        value: root.fps;
+                        picked(v) => { root.set_fps(v); }
+                    }
+                    Rule { }
+                    ChoiceRow {
+                        label: "Audio";
+                        hint: "What gets recorded";
+                        options: ["Both", "Game only", "Mic only", "No audio"];
+                        value: root.audio_mode;
+                        picked(v) => { root.set_audio_mode(v); }
+                    }
+                    Rule { }
+                    ChoiceRow {
+                        label: "Replay buffer";
+                        hint: "How much past game to keep";
+                        options: ["1 min", "2 min", "5 min", "10 min"];
+                        value: root.buffer_mins == 1 ? "1 min"
+                             : root.buffer_mins == 2 ? "2 min"
+                             : root.buffer_mins == 5 ? "5 min" : "10 min";
+                        picked(v) => {
+                            root.set_buffer_mins(v == "1 min" ? 1
+                                : v == "2 min" ? 2
+                                : v == "5 min" ? 5 : 10);
                         }
                     }
                 }
 
                 SectionLabel { text: "STORAGE"; }
-                Rectangle {
-                    border-radius: 10px;
-                    background: c_surface;
-                    border-width: 1px;
-                    border-color: c_border;
-                    VerticalLayout {
-                        padding-left: 12px;
-                        padding-right: 12px;
-                        TextRow {
-                            label: "Save to";
-                            hint: "New clips are copied here";
-                            value: root.publish_folder;
-                            edited(v) => { root.set_publish_folder(v); }
-                        }
-                        Rule { }
-                        Rectangle {
-                            height: 52px;
-                            background: transparent;
-                            HorizontalLayout {
-                                vertical-alignment: center;
-                                spacing: 8px;
-                                VerticalLayout {
-                                    horizontal-stretch: 1;
-                                    spacing: 1px;
-                                    alignment: center;
-                                    Text { text: "Library"; color: c_text; font-size: 14px; font-weight: 500; }
-                                    Text { text: root.clips_dir; color: c_text3; font-size: 11.5px; overflow: elide; }
-                                }
-                                GhostButton {
-                                    label: "Open";
-                                    clicked => { root.open_folder(); }
-                                }
+                Card {
+                    FolderRow {
+                        label: "Save to";
+                        hint: "Recordings are copied here";
+                        prefix: "Movies/";
+                        value: root.publish_folder;
+                        edited(v) => { root.set_publish_folder(v); }
+                    }
+                    Rule { }
+                    Rectangle {
+                        height: 54px;
+                        background: transparent;
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 8px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 1px;
+                                alignment: center;
+                                Text { text: "Library"; color: Palette.text; font-size: 14px; font-weight: 500; }
+                                Text { text: root.clips_dir; color: Palette.text3; font-size: 11.5px; overflow: elide; }
+                            }
+                            GhostButton {
+                                label: "Open";
+                                clicked => { root.open_folder(); }
                             }
                         }
                     }
                 }
 
-                SectionLabel { text: "PRIVACY"; }
-                Rectangle {
-                    border-radius: 10px;
-                    background: c_surface;
-                    border-width: 1px;
-                    border-color: c_border;
-                    VerticalLayout {
-                        padding-left: 12px;
-                        padding-right: 12px;
-                        ToggleRow {
-                            label: "Show status on Discord";
-                            hint: "Shows what you're playing";
-                            on: root.discord_on;
-                            toggled(v) => { root.set_discord(v); }
-                        }
-                        Rule { }
-                        ToggleRow {
-                            label: "Auto-detect highlights";
-                            hint: "Saves a clip when the game reports a play";
-                            on: root.auto_detect;
-                            toggled(v) => { root.set_auto_detect(v); }
-                        }
-                        Rule { }
-                        ToggleRow {
-                            label: "Separate audio tracks";
-                            hint: "Keeps game and mic audio apart";
-                            on: root.separate_audio;
-                            toggled(v) => { root.separate_audio = v; }
-                        }
+                SectionLabel { text: "CAPTURE"; }
+                Card {
+                    ToggleRow {
+                        label: "Auto-detect highlights";
+                        hint: "Saves a clip when the game reports a play";
+                        on: root.auto_detect;
+                        toggled(v) => { root.set_auto_detect(v); }
+                    }
+                    Rule { }
+                    ToggleRow {
+                        label: "Separate audio tracks";
+                        hint: "Keeps game and mic audio in their own tracks";
+                        on: root.separate_audio;
+                        toggled(v) => { root.set_separate_audio(v); }
+                    }
+                    Rule { }
+                    ToggleRow {
+                        label: "Mute microphone";
+                        on: root.mic_muted;
+                        toggled(v) => { root.mic_mute(); }
+                    }
+                }
+
+                SectionLabel { text: "DISCORD"; }
+                Card {
+                    ToggleRow {
+                        label: "Show status on Discord";
+                        hint: "Shows what you're playing";
+                        on: root.discord_on;
+                        toggled(v) => { root.set_discord(v); }
                     }
                 }
 
                 SectionLabel { text: "APPEARANCE"; }
-                Rectangle {
-                    border-radius: 10px;
-                    background: c_surface;
-                    border-width: 1px;
-                    border-color: c_border;
-                    VerticalLayout {
-                        padding-left: 12px;
-                        padding-right: 12px;
-                        ToggleRow {
-                            label: "Dark theme";
-                            on: root.dark;
-                            toggled(v) => { root.set_appearance(v); }
-                        }
+                Card {
+                    ToggleRow {
+                        label: "Dark theme";
+                        on: root.dark;
+                        toggled(v) => { root.set_appearance(v); }
                     }
                 }
 
                 Text {
                     text: "Clotch for Android";
-                    color: c_text3;
+                    color: Palette.text3;
                     font-size: 11px;
                     horizontal-alignment: center;
                 }
             }
         }
 
-        NavBar { }
+        NavBar {
+            go(idx) => { root.navigate(idx); }
+            record => { root.save_replay(); }
+        }
     }
 
-    // Toast floats above everything for a few seconds; touching it dismisses.
+    // Toast: floats over the content, tap to dismiss.
     if root.toast != "" : Rectangle {
-        x: 16px;
-        y: parent.height - 132px;
-        width: parent.width - 32px;
+        x: 14px;
+        y: parent.height - 128px;
+        width: parent.width - 28px;
         height: 44px;
         border-radius: 10px;
-        background: #111113f0;
+        background: Palette.dark ? #111113f0 : #161615f0;
         border-width: 1px;
         border-color: #2a2a30;
         Text {
