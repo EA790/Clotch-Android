@@ -30,3 +30,6 @@ android/*.jks
 *.jks
 # Contains the base64 release keystore; real secrets stay out of Git.
 android/SIGNING-SECRETS.txt
+
+# deploy key material — never commit
+.deploy-keys/
