@@ -9,6 +9,7 @@ import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -44,7 +45,23 @@ public class MainActivity extends Activity {
     private LinearLayout content;
     private TextView title;
     private TextView recordButton;
-    private LinearLayout tabBar;
+
+    // Pages live on one horizontal strip so a tab change is a slide rather than
+    // a rebuild in place: the direction of travel is what tells you which way
+    // you moved. `panes[i]` is the body of tab i and keeps its scroll position
+    // while you are away from it.
+    private FrameLayout viewport;
+    private LinearLayout track;
+    private final LinearLayout[] panes = new LinearLayout[3];
+    private int paneWidth;
+
+    // Floating nav: a rounded pill with a highlight that slides under the
+    // active label, and a ball that rides above it and can be dragged.
+    private FrameLayout navBar;
+    private FrameLayout navPill;
+    private View navLed;
+    private View navBall;
+    private final TextView[] navLabels = new TextView[3];
 
     // Settings' Discord card, kept so the status line can update in place.
     private TextView discordState;
@@ -72,6 +89,59 @@ public class MainActivity extends Activity {
         setContentView(layout);
         readTheme();
         showTab(0);
+        attachPageSwipe();
+    }
+
+    /**
+     * Horizontal swipe on a page body changes tab, the same gesture the ball
+     * offers. Vertical drags are left to the ScrollView: claiming those would
+     * make the clip list unscrollable, which is worse than a missed swipe.
+     */
+    private void attachPageSwipe() {
+        final float[] down = new float[2];
+        final boolean[] claimed = new boolean[1];
+
+        viewport.setOnTouchListener((v, e) -> {
+            switch (e.getActionMasked()) {
+                case android.view.MotionEvent.ACTION_DOWN:
+                    down[0] = e.getX();
+                    down[1] = e.getY();
+                    claimed[0] = false;
+                    return false;
+                case android.view.MotionEvent.ACTION_MOVE:
+                    float dx = e.getX() - down[0];
+                    float dy = e.getY() - down[1];
+                    if (!claimed[0] && Math.abs(dx) > Theme.dp(this, 12)
+                            && Math.abs(dx) > Math.abs(dy) * 1.4f) {
+                        claimed[0] = true;
+                        // Hand the rest of the gesture to the swipe, not the
+                        // scrolling list underneath.
+                        viewport.getParent().requestDisallowInterceptTouchEvent(true);
+                    }
+                    return claimed[0];
+                case android.view.MotionEvent.ACTION_UP:
+                    if (claimed[0]) {
+                        float total = e.getX() - down[0];
+                        if (Math.abs(total) > Theme.dp(this, 46)) {
+                            showTab(total < 0 ? tab + 1 : tab - 1);
+                        } else {
+                            slideTo(tab, true);
+                        }
+                        claimed[0] = false;
+                        return true;
+                    }
+                    return false;
+                case android.view.MotionEvent.ACTION_CANCEL:
+                    if (claimed[0]) {
+                        claimed[0] = false;
+                        slideTo(tab, true);
+                        return true;
+                    }
+                    return false;
+                default:
+                    return false;
+            }
+        });
     }
 
     @Override
@@ -105,13 +175,20 @@ public class MainActivity extends Activity {
 
         root.addView(buildHeader());
 
-        content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+        // The track is three screen-widths wide; a translation picks a page.
+        viewport = new FrameLayout(this);
+        viewport.setClipChildren(true);
+        track = new LinearLayout(this);
+        track.setOrientation(LinearLayout.HORIZONTAL);
+        viewport.addView(track, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        root.addView(content, lp);
+        root.addView(viewport, vlp);
 
-        root.addView(buildTabBar());
+        content = panes[0];
+
+        root.addView(buildNav());
         return root;
     }
 
@@ -130,53 +207,221 @@ public class MainActivity extends Activity {
         return header;
     }
 
-    private View buildTabBar() {
-        LinearLayout bar = new LinearLayout(this);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setBackground(theme.box(theme.surface, 0, theme.border, this));
-        tabBar = new LinearLayout(this);
-        tabBar.setOrientation(LinearLayout.HORIZONTAL);
-        tabBar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.addView(tabBar, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+    /**
+     * The floating nav.
+     *
+     * <p>A rounded pill holds the three tabs and the record action, with a
+     * highlight that slides under the selected label. Above it rides a ball
+     * that can be dragged: where it is released decides the page, which makes
+     * the control a position rather than just three coloured words.
+     *
+     * <p>The record action stays in the pill because it is available from
+     * every page — it is the reason the app is on the phone.
+     */
+    private View buildNav() {
+        navBar = new FrameLayout(this);
+        // Room above the pill for the ball, so it never covers a label.
+        navBar.setPadding(Theme.dp(this, 14), Theme.dp(this, 30),
+                Theme.dp(this, 14), Theme.dp(this, 10));
+
+        navPill = new FrameLayout(this);
+        navPill.setBackground(theme.box(theme.surface, 28, theme.border, this));
+        int pillPad = Theme.dp(this, 5);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(pillPad, pillPad, pillPad, pillPad);
+
+        // The highlight sits behind the labels and is moved by navTo().
+        navLed = new View(this);
+        navLed.setBackground(theme.box(theme.accent, 24, 0, this));
+        FrameLayout.LayoutParams ledLp = new FrameLayout.LayoutParams(0, 0);
+        navPill.addView(navLed, ledLp);
 
         String[] names = {"Clips", "Stats", "Settings"};
         for (int i = 0; i < names.length; i++) {
             final int idx = i;
-            TextView t = theme.label(this, names[i], 12, theme.text3);
+            TextView t = theme.label(this, names[i], 11.5f, theme.text3);
             t.setGravity(Gravity.CENTER);
-            t.setPadding(0, Theme.dp(this, 12), 0, Theme.dp(this, 12));
+            int ph = Theme.dp(this, 4);
+            int pv = Theme.dp(this, 11);
+            t.setPadding(ph, pv, ph, pv);
             t.setOnClickListener(v -> showTab(idx));
-            tabBar.addView(t, new LinearLayout.LayoutParams(0,
+            row.addView(t, new LinearLayout.LayoutParams(0,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            navLabels[i] = t;
         }
 
-        // Record lives outside the tabs: it is always available.
-        recordButton = theme.label(this, "◉ Save clip", 13, android.graphics.Color.WHITE);
+        recordButton = theme.label(this, "◉ Save clip", 11.5f, theme.text);
         recordButton.setTypeface(null, android.graphics.Typeface.BOLD);
         recordButton.setGravity(Gravity.CENTER);
-        recordButton.setBackground(theme.box(theme.accent, 10, 0, this));
-        int ph = Theme.dp(this, 10), pv = Theme.dp(this, 8);
-        recordButton.setPadding(ph, pv, ph, pv);
+        recordButton.setBackground(theme.box(theme.surface2, 22, 0, this));
+        int rph = Theme.dp(this, 13), rpv = Theme.dp(this, 11);
+        recordButton.setPadding(rph, rpv, rph, rpv);
+        recordButton.setOnClickListener(v -> saveReplay());
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rlp.setMargins(0, Theme.dp(this, 6), Theme.dp(this, 12), Theme.dp(this, 6));
-        recordButton.setOnClickListener(v -> saveReplay());
-        bar.addView(recordButton, rlp);
+        rlp.setMargins(Theme.dp(this, 4), 0, 0, 0);
+        row.addView(recordButton, rlp);
 
-        return bar;
+        navPill.addView(row, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // The ball. Drawn as a small circle with a dot, on the rail above the
+        // pill; its left edge is set so its centre meets a tab's centre.
+        navBall = new BallView(this);
+        FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
+                Theme.dp(this, 26), Theme.dp(this, 26));
+        blp.topMargin = 0;
+        navBar.addView(navBall, blp);
+
+        FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        plp.topMargin = Theme.dp(this, 24);
+        navBar.addView(navPill, plp);
+
+        navBall.setOnTouchListener(new NavDrag());
+
+        navPill.post(() -> {
+            // The first layout has real widths; place the highlight and ball.
+            navTo(tab, false);
+        });
+        return navBar;
+    }
+
+    /** A filled circle with an accent dot: the thing that chooses the page. */
+    static final class BallView extends View {
+        private final android.graphics.Paint fill = new android.graphics.Paint(
+                android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Paint dot = new android.graphics.Paint(
+                android.graphics.Paint.ANTI_ALIAS_FLAG);
+
+        BallView(android.content.Context ctx) {
+            super(ctx);
+            fill.setColor(android.graphics.Color.rgb(223, 227, 234));
+            dot.setColor(android.graphics.Color.rgb(37, 99, 235));
+            setLayerType(LAYER_TYPE_SOFTWARE, null);
+        }
+
+        @Override
+        protected void onDraw(android.graphics.Canvas c) {
+            float r = Math.min(getWidth(), getHeight()) / 2f;
+            float cx = getWidth() / 2f, cy = getHeight() / 2f;
+            fill.setShadowLayer(r * 0.22f, 0, r * 0.16f,
+                    android.graphics.Color.argb(150, 0, 0, 0));
+            c.drawCircle(cx, cy, r * 0.94f, fill);
+            c.drawCircle(cx, cy, r * 0.28f, dot);
+        }
+    }
+
+    /** Drag the ball along the rail; release picks the nearest tab. */
+    private final class NavDrag implements View.OnTouchListener {
+        private float startX;
+        private float startLeft;
+        private boolean dragging;
+
+        @Override
+        public boolean onTouch(View v, android.view.MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case android.view.MotionEvent.ACTION_DOWN:
+                    dragging = true;
+                    startX = e.getRawX();
+                    startLeft = v.getX();
+                    return true;
+                case android.view.MotionEvent.ACTION_MOVE:
+                    if (!dragging) return false;
+                    float max = navPill.getWidth() - v.getWidth();
+                    float next = Math.max(0, Math.min(max, startLeft + (e.getRawX() - startX)));
+                    v.setX(next);
+                    return true;
+                case android.view.MotionEvent.ACTION_UP:
+                case android.view.MotionEvent.ACTION_CANCEL:
+                    if (!dragging) return false;
+                    dragging = false;
+                    showTab(nearestTab(v.getX() + v.getWidth() / 2f));
+                    return true;
+                default:
+                    return false;
+            }
+        }
+    }
+
+    private int nearestTab(float centreX) {
+        float best = Float.MAX_VALUE;
+        int idx = 0;
+        for (int i = 0; i < navLabels.length; i++) {
+            // Labels are pill-relative; the ball is a child of navBar.
+            float c = navPill.getLeft() + navLabels[i].getX()
+                    + navLabels[i].getWidth() / 2f;
+            float d = Math.abs(c - centreX);
+            if (d < best) {
+                best = d;
+                idx = i;
+            }
+        }
+        return idx;
+    }
+
+    /** Moves the highlight and the ball to the tab they describe. */
+    private void navTo(int idx, boolean animate) {
+        TextView t = navLabels[idx];
+        if (t == null || t.getWidth() == 0) return;
+
+        // t sits inside the row, which is padded and fills the pill, so t's own
+        // coordinates are already pill-relative. The ball is a sibling of the
+        // pill, so it has to add the pill's left edge.
+        float ledLeft = t.getX();
+
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) navLed.getLayoutParams();
+        lp.width = t.getWidth();
+        lp.height = t.getHeight();
+        lp.topMargin = 0;
+        lp.leftMargin = 0;
+        navLed.setLayoutParams(lp);
+
+        float ballX = navPill.getLeft() + ledLeft + t.getWidth() / 2f
+                - navBall.getWidth() / 2f;
+
+        if (animate) {
+            navLed.animate().x(ledLeft).y(t.getY()).setDuration(260).start();
+            navBall.animate().x(ballX).setDuration(300).start();
+        } else {
+            navLed.setX(ledLeft);
+            navLed.setY(t.getY());
+            navBall.setX(ballX);
+        }
     }
 
     private void showTab(int idx) {
+        int from = tab;
         tab = idx;
         title.setText(idx == 0 ? "Clips" : idx == 1 ? "Stats" : "Settings");
-        for (int i = 0; i < tabBar.getChildCount(); i++) {
-            TextView t = (TextView) tabBar.getChildAt(i);
-            t.setTextColor(i == idx ? theme.accent : theme.text3);
+        title.setAlpha(0f);
+        title.animate().alpha(1f).setDuration(220).start();
+
+        for (int i = 0; i < navLabels.length; i++) {
+            TextView t = navLabels[i];
+            if (t == null) continue;
+            t.setTextColor(i == idx ? android.graphics.Color.WHITE : theme.text3);
             t.setTypeface(null, i == idx
                     ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
         }
-        content.removeAllViews();
+        navTo(idx, true);
+
+        // Pages are built once and then slid past each other. Rebuilding on
+        // every switch would throw away scroll position, and rebuilding while
+        // the track is moving is what makes a slide look like a flicker.
+        if (panes[idx] == null) {
+            panes[idx] = new LinearLayout(this);
+            panes[idx].setOrientation(LinearLayout.VERTICAL);
+            // Fixed width, not weight: the track is three screens wide and each
+            // pane has to stay exactly one screen wide whatever its siblings do.
+            track.addView(panes[idx], new LinearLayout.LayoutParams(
+                    paneWidthNow(), ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        content = panes[idx];
+
         // The Settings widgets are about to be detached; drop the stale
         // references so the poll tick cannot write into a dead view.
         discordState = null;
@@ -185,6 +430,39 @@ public class MainActivity extends Activity {
         if (idx == 0) buildClips();
         else if (idx == 1) buildStats();
         else buildSettings();
+
+        slideTo(idx, from != idx);
+    }
+
+    /** Viewport width, falling back to the display while layout is pending. */
+    private int paneWidthNow() {
+        int w = viewport.getWidth();
+        if (w > 0) return w;
+        return getResources().getDisplayMetrics().widthPixels;
+    }
+
+    /** Translates the track so pane {@code idx} fills the viewport. */
+    private void slideTo(int idx, boolean animate) {
+        viewport.post(() -> {
+            paneWidth = viewport.getWidth();
+            if (paneWidth <= 0) return;
+            // Any pane created before the first layout used the display width;
+            // bring them all onto the measured width so the maths stays exact.
+            for (LinearLayout pane : panes) {
+                if (pane == null) continue;
+                ViewGroup.LayoutParams lp = pane.getLayoutParams();
+                if (lp != null && lp.width != paneWidth) {
+                    lp.width = paneWidth;
+                    pane.setLayoutParams(lp);
+                }
+            }
+            float target = -idx * (float) paneWidth;
+            if (animate) {
+                track.animate().translationX(target).setDuration(300).start();
+            } else {
+                track.setTranslationX(target);
+            }
+        });
     }
 
     // ------------------------------------------------------------------ clips
