@@ -1,0 +1,815 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark" data-clips="full" data-discord="off">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clotch for Android — UI reference</title>
+<!--
+  A visual reference for the native Android UI, not a second implementation.
+
+  Every colour below is copied from android/java/app/clotch/Theme.java, and the
+  spacing/size values are the same numbers MainActivity passes to Theme.dp().
+  One CSS pixel is one dp, so the phone frame is a 1:1 sketch of the layout at
+  390dp wide rather than a re-interpretation of it.
+
+  The controls in the side panel are preview scaffolding: they are how you look
+  at states (light/dark, empty library, Discord connected) that the app only
+  reaches at runtime. They are deliberately outside the phone.
+-->
+<style>
+  /* ---- palette: mirror of Theme.java of(dark) ------------------------- */
+  html[data-theme="dark"] {
+    --bg: #0b0b0c;
+    --surface: #111113;
+    --surface2: #1c1c1f;
+    --border: #1f1f23;
+    --text: #f4f4f6;
+    --text2: #9ca0ab;
+    --text3: #686c76;
+    --accent: #2563eb;
+    --success: #22c55e;
+    --danger: #e45448;
+  }
+  html[data-theme="light"] {
+    --bg: #f6f5f2;
+    --surface: #ffffff;
+    --surface2: #efede8;
+    --border: #e2dfd8;
+    --text: #161615;
+    --text2: #6b6963;
+    --text3: #9a978f;
+    --accent: #2b5ce6;
+    --success: #16a34a;
+    --danger: #c23b2a;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    padding: 32px 24px 48px;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 40px;
+    flex-wrap: wrap;
+    font-family: Roboto, "Helvetica Neue", Helvetica, Arial, sans-serif;
+    /* Studio surface, preview scaffolding only. */
+    background: #0a0a0b;
+    background-image: radial-gradient(120% 80% at 50% 0%, #17171b 0%, #0a0a0b 70%);
+    color: #d6d6dc;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ---- scaffolding ---------------------------------------------------- */
+  .panel {
+    width: 268px;
+    padding: 18px;
+    border: 1px solid #232329;
+    border-radius: 14px;
+    background: #121216;
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  .panel h1 {
+    margin: 0 0 2px;
+    font-size: 14px;
+    font-weight: 600;
+    color: #f2f2f5;
+    letter-spacing: .01em;
+  }
+  .panel .sub {
+    margin: 0 0 16px;
+    font-size: 11px;
+    color: #7c7c88;
+  }
+  .panel .note {
+    margin: 16px 0 0;
+    padding-top: 12px;
+    border-top: 1px solid #232329;
+    font-size: 11px;
+    color: #6f6f7b;
+  }
+  .control { margin-bottom: 14px; }
+  .control > span {
+    display: block;
+    margin-bottom: 6px;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: #7c7c88;
+  }
+  .seg {
+    display: flex;
+    padding: 2px;
+    border: 1px solid #26262c;
+    border-radius: 9px;
+    background: #0e0e11;
+  }
+  .seg button {
+    flex: 1;
+    padding: 6px 4px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: #9a9aa6;
+    font: inherit;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .seg button[aria-pressed="true"] {
+    background: #2a2a32;
+    color: #f2f2f5;
+  }
+  .seg button:focus-visible { outline: 2px solid #4b7bf5; outline-offset: 1px; }
+
+  /* ---- device --------------------------------------------------------- */
+  .device {
+    padding: 11px;
+    border-radius: 48px;
+    background: #1b1b1f;
+    box-shadow: 0 0 0 1px #2c2c33, 0 30px 60px -20px #000, 0 8px 24px -12px #000;
+  }
+  .screen {
+    position: relative;
+    width: 390px;
+    height: 812px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border-radius: 38px;
+    background: var(--bg);
+    color: var(--text);
+    transition: background .18s ease, color .18s ease;
+  }
+
+  /* Status and navigation bars: the system chrome the app draws under. */
+  .statusbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 26px;
+    padding: 0 22px 0 24px;
+    font-size: 10px;
+    font-weight: 500;
+    color: var(--text2);
+    flex: none;
+  }
+  .statusbar .icons { display: flex; gap: 5px; align-items: center; }
+  .statusbar .dot { width: 9px; height: 9px; border-radius: 50%; background: currentColor; opacity: .5; }
+  .statusbar .batt {
+    width: 17px; height: 9px;
+    border: 1px solid currentColor;
+    border-radius: 2px;
+    position: relative;
+    opacity: .8;
+  }
+  .statusbar .batt::after {
+    content: ""; position: absolute; inset: 1px 4px 1px 1px;
+    background: currentColor; border-radius: 1px;
+  }
+  .navbar {
+    display: flex; align-items: center; justify-content: center;
+    height: 22px; flex: none;
+  }
+  .navbar span {
+    width: 108px; height: 4px; border-radius: 2px;
+    background: var(--text3); opacity: .55;
+  }
+
+  /* ---- app shell: MainActivity.buildShell ----------------------------- */
+  .app {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* buildHeader(): 16dp sides, 12dp top, 8dp bottom, 24sp bold title. */
+  .header {
+    padding: 12px 16px 8px;
+    flex: none;
+  }
+  .header h2 {
+    margin: 0;
+    font-size: 24px;
+    line-height: 1.16;
+    font-weight: 700;
+    letter-spacing: -.01em;
+    color: var(--text);
+  }
+
+  /* content: the tab body. */
+  .content { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+  .content::-webkit-scrollbar { width: 3px; }
+  .content::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+  /* buildTabBar(): surface strip, top border, tabs + always-available record. */
+  .tabbar {
+    display: flex;
+    align-items: center;
+    flex: none;
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+    padding: 6px 0;
+  }
+  .tabs { display: flex; flex: 1; }
+  .tab {
+    flex: 1;
+    padding: 12px 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-size: 12px;
+    color: var(--text3);
+    cursor: pointer;
+    text-align: center;
+  }
+  .tab[aria-selected="true"] {
+    color: var(--accent);
+    font-weight: 700;
+  }
+  .record {
+    margin: 0 12px 0 0;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: 10px;
+    background: var(--accent);
+    color: #fff;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 700;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .tab:focus-visible, .record:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* ---- shared pieces -------------------------------------------------- */
+  .pane { display: none; }
+  .pane.active { display: block; }
+
+  .section {
+    padding: 14px 0 6px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    color: var(--text3);
+  }
+  .label { font-size: 14px; color: var(--text); }
+  .muted { color: var(--text3); }
+  .dim { color: var(--text2); }
+
+  .pillrow { padding: 8px 0; }
+  .pills { display: flex; gap: 6px; padding-top: 8px; flex-wrap: wrap; }
+  .pill {
+    padding: 7px 14px;
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    background: transparent;
+    color: var(--text2);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .pill[aria-pressed="true"] {
+    border-color: transparent;
+    background: var(--accent);
+    color: #fff;
+  }
+  .pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .inforow {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 6px 0;
+    font-size: 14px;
+    color: var(--text);
+  }
+  .inforow b {
+    margin-left: auto;
+    max-width: 62%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 400;
+    font-size: 12px;
+    color: var(--text3);
+  }
+
+  .togglerow {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 9px 0;
+    font-size: 14px;
+    color: var(--text);
+  }
+  .togglerow span.txt { flex: 1; }
+  /* Android Switch: 42x24 track, 18dp thumb. */
+  .switch {
+    flex: none;
+    width: 42px; height: 24px;
+    border-radius: 12px;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    position: relative;
+    transition: background .15s ease, border-color .15s ease;
+  }
+  .switch::after {
+    content: "";
+    position: absolute;
+    top: 2px; left: 2px;
+    width: 18px; height: 18px;
+    border-radius: 50%;
+    background: var(--text2);
+    transition: transform .15s ease, background .15s ease;
+  }
+  .switch.on { background: var(--accent); border-color: var(--accent); }
+  .switch.on::after { transform: translateX(18px); background: #fff; }
+
+  /* ---- clips ---------------------------------------------------------- */
+  /* buildClips(): 12dp inset list. */
+  .clips { padding: 12px; }
+  .empty { text-align: center; }
+  .empty .big {
+    padding: 48px 0 6px;
+    font-size: 17px;
+    color: var(--text2);
+  }
+  .empty .hint { font-size: 13px; color: var(--text3); }
+
+  .clip {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px;
+    margin-bottom: 8px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+  }
+  .thumb {
+    flex: none;
+    width: 62px; height: 62px;
+    display: grid; place-items: center;
+    background: var(--surface2);
+    border-radius: 9px;
+    color: var(--text2);
+  }
+  /* The app uses the text glyph "▶". Drawn here instead so a machine without
+     symbol-font coverage does not substitute a colour emoji. */
+  .thumb::before {
+    content: "";
+    width: 0; height: 0;
+    margin-left: 3px;
+    border-left: 13px solid currentColor;
+    border-top: 8px solid transparent;
+    border-bottom: 8px solid transparent;
+  }
+  .clipmid { flex: 1; min-width: 0; }
+  .clipname {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .clipmeta {
+    font-size: 12px;
+    color: var(--text3);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .clipdur { font-size: 12px; color: var(--text2); padding: 0 4px 0 8px; }
+  .clipx {
+    position: relative;
+    flex: none;
+    width: 22px; height: 22px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--text3);
+    cursor: pointer;
+  }
+  /* Same reasoning as .thumb: the app's "✕" as two strokes. */
+  .clipx::before, .clipx::after {
+    content: "";
+    position: absolute;
+    top: 50%; left: 50%;
+    width: 11px; height: 1.5px;
+    background: currentColor;
+    border-radius: 1px;
+  }
+  .clipx::before { transform: translate(-50%, -50%) rotate(45deg); }
+  .clipx::after  { transform: translate(-50%, -50%) rotate(-45deg); }
+  .clipx:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* Both attribute sets are read off <html>, matching how the theme switch
+     works, so the initial state in the tag is enough to hide the other block. */
+  html[data-clips="empty"] [data-when="full"] { display: none; }
+  html[data-clips="full"] [data-when="empty"] { display: none; }
+
+  /* ---- stats ---------------------------------------------------------- */
+  /* buildStats(): 14dp inset column. */
+  .stats, .settings { padding: 14px; }
+  .settings { padding-bottom: 28px; }
+  .tiles {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .tile {
+    padding: 12px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+  .tile .value { font-size: 22px; font-weight: 700; color: var(--text); line-height: 1.2; }
+  .tile .key { font-size: 11px; color: var(--text3); }
+
+  .gamerow {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px;
+    margin-bottom: 6px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    font-size: 14px;
+    color: var(--text);
+  }
+  .gamerow .count { margin-left: auto; font-size: 12px; color: var(--text3); }
+
+  /* ---- discord card --------------------------------------------------- */
+  .discord {
+    padding: 6px 0;
+    font-size: 12px;
+    color: var(--text3);
+  }
+  .discord .line { font-size: 12px; color: var(--text3); }
+  .discord .line.live { color: var(--success); }
+  /* The "○"/"●" the app prefixes its status with, drawn rather than typed. */
+  .ring {
+    display: inline-block;
+    width: 7px; height: 7px;
+    margin-right: 5px;
+    border: 1.5px solid currentColor;
+    border-radius: 50%;
+    vertical-align: middle;
+  }
+  .ring.filled { background: currentColor; }
+  .discord .why { padding: 2px 0 6px; font-size: 11px; color: var(--text3); }
+  .discord .actions { display: flex; gap: 6px; }
+
+  /* Show status on Discord: off hides the whole status block, exactly as
+     refreshDiscordRow() does when `enabled` is false. */
+  html[data-discord="disabled"] .discord .line,
+  html[data-discord="disabled"] .discord .why,
+  html[data-discord="disabled"] .discord .actions { display: none; }
+  html[data-discord="disabled"] .discord .off { display: block; }
+  html:not([data-discord="disabled"]) .discord .off { display: none; }
+
+  html[data-discord="off"] [data-when="connected"],
+  html[data-discord="on"] [data-when="unreachable"] { display: none; }
+  html[data-discord="on"] .discord .line { color: var(--success); }
+
+  .footer {
+    padding-top: 20px;
+    text-align: center;
+    font-size: 11px;
+    color: var(--text3);
+  }
+
+  .caption {
+    margin: 14px 0 0;
+    text-align: center;
+    font-size: 11px;
+    color: #6f6f7b;
+  }
+
+  @media (max-width: 720px) {
+    body { padding: 16px 12px 32px; gap: 20px; }
+    .panel { width: 100%; max-width: 390px; order: 2; }
+    .device { padding: 0; border-radius: 0; background: none; box-shadow: none; }
+    .screen { width: min(390px, 100vw - 24px); height: min(812px, 100vh - 30px); border-radius: 18px; }
+  }
+</style>
+</head>
+<body>
+
+<aside class="panel">
+  <h1>Clotch for Android</h1>
+  <p class="sub">Native UI reference · 390dp</p>
+
+  <div class="control">
+    <span>Theme</span>
+    <div class="seg" id="seg-theme">
+      <button data-v="dark" aria-pressed="true">Dark</button>
+      <button data-v="light" aria-pressed="false">Light</button>
+    </div>
+  </div>
+
+  <div class="control">
+    <span>Library</span>
+    <div class="seg" id="seg-clips">
+      <button data-v="full" aria-pressed="true">With clips</button>
+      <button data-v="empty" aria-pressed="false">Empty</button>
+    </div>
+  </div>
+
+  <div class="control">
+    <span>Discord presence</span>
+    <div class="seg" id="seg-discord">
+      <button data-v="off" aria-pressed="true">Unreachable</button>
+      <button data-v="on" aria-pressed="false">Connected</button>
+    </div>
+  </div>
+
+  <p class="note">
+    Colours come from <code>Theme.java</code>; sizes are the same dp values
+    <code>MainActivity</code> uses, at 1dp = 1px. These switches are preview-only —
+    they stand in for states the app reaches at runtime.
+  </p>
+</aside>
+
+<div>
+  <div class="device">
+    <div class="screen">
+
+      <div class="statusbar">
+        <span>9:41</span>
+        <span class="icons">
+          <span class="dot"></span>
+          <span class="batt"></span>
+        </span>
+      </div>
+
+      <div class="app">
+        <div class="header">
+          <h2 id="title">Clips</h2>
+        </div>
+
+        <div class="content">
+
+          <!-- ============================ CLIPS ============================ -->
+          <section class="pane active" id="pane-clips" role="tabpanel" aria-label="Clips">
+            <div class="clips">
+              <div class="empty" data-when="empty">
+                <div class="big">No clips yet</div>
+                <div class="hint">Play a game, then tap Save clip.</div>
+              </div>
+
+              <div data-when="full">
+                <div class="clip">
+                  <div class="thumb"></div>
+                  <div class="clipmid">
+                    <div class="clipname">Clutch in B site</div>
+                    <div class="clipmeta">Valorant · Today 21:04</div>
+                  </div>
+                  <div class="clipdur">0:32</div>
+                  <button class="clipx" aria-label="Delete clip"></button>
+                </div>
+
+                <div class="clip">
+                  <div class="thumb"></div>
+                  <div class="clipmid">
+                    <div class="clipname">Ace on Mirage</div>
+                    <div class="clipmeta">Counter Strike 2 · Yesterday 22:18</div>
+                  </div>
+                  <div class="clipdur">1:12</div>
+                  <button class="clipx" aria-label="Delete clip"></button>
+                </div>
+
+                <div class="clip">
+                  <div class="thumb"></div>
+                  <div class="clipmid">
+                    <div class="clipname">Final circle win</div>
+                    <div class="clipmeta">Apex Legends · 2 Dec 19:47</div>
+                  </div>
+                  <div class="clipdur">0:48</div>
+                  <button class="clipx" aria-label="Delete clip"></button>
+                </div>
+
+                <div class="clip">
+                  <div class="thumb"></div>
+                  <div class="clipmid">
+                    <div class="clipname">Retake 3v5</div>
+                    <div class="clipmeta">Valorant · 1 Dec 20:02</div>
+                  </div>
+                  <div class="clipdur">0:26</div>
+                  <button class="clipx" aria-label="Delete clip"></button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- ============================ STATS ============================ -->
+          <section class="pane" id="pane-stats" role="tabpanel" aria-label="Stats">
+            <div class="stats">
+              <div class="section">Last 30 days</div>
+              <div class="tiles">
+                <div class="tile"><div class="value">42</div><div class="key">Matches</div></div>
+                <div class="tile"><div class="value">57%</div><div class="key">Win rate</div></div>
+                <div class="tile"><div class="value">24</div><div class="key">Wins</div></div>
+                <div class="tile"><div class="value">18</div><div class="key">Losses</div></div>
+                <div class="tile"><div class="value">613</div><div class="key">Kills</div></div>
+                <div class="tile"><div class="value">401</div><div class="key">Deaths</div></div>
+                <div class="tile"><div class="value">1.53</div><div class="key">K/D</div></div>
+                <div class="tile"><div class="value">12</div><div class="key">Clips</div></div>
+              </div>
+
+              <div class="section">By game</div>
+              <div class="gamerow">Valorant<span class="count">18 matches</span></div>
+              <div class="gamerow">Counter Strike 2<span class="count">14 matches</span></div>
+              <div class="gamerow">Apex Legends<span class="count">10 matches</span></div>
+            </div>
+          </section>
+
+          <!-- ========================== SETTINGS =========================== -->
+          <section class="pane" id="pane-settings" role="tabpanel" aria-label="Settings">
+            <div class="settings">
+
+              <div class="section">Recording</div>
+
+              <div class="pillrow">
+                <div class="label">Quality</div>
+                <div class="pills">
+                  <button class="pill">Low</button>
+                  <button class="pill">Medium</button>
+                  <button class="pill" aria-pressed="true">High</button>
+                  <button class="pill">Lossless</button>
+                </div>
+              </div>
+
+              <div class="pillrow">
+                <div class="label">Frame rate</div>
+                <div class="pills">
+                  <button class="pill">30</button>
+                  <button class="pill" aria-pressed="true">60</button>
+                  <button class="pill">120</button>
+                </div>
+              </div>
+
+              <div class="pillrow">
+                <div class="label">Audio</div>
+                <div class="pills">
+                  <button class="pill" aria-pressed="true">Both</button>
+                  <button class="pill">Game</button>
+                  <button class="pill">Mic</button>
+                  <button class="pill">None</button>
+                </div>
+              </div>
+
+              <div class="pillrow">
+                <div class="label">Replay buffer</div>
+                <div class="pills">
+                  <button class="pill">1</button>
+                  <button class="pill" aria-pressed="true">2</button>
+                  <button class="pill">5</button>
+                  <button class="pill">10</button>
+                </div>
+              </div>
+
+              <div class="section">Storage</div>
+              <div class="inforow">Library<b>/data/user/0/app.clotch/files/ClotchClips</b></div>
+              <div class="inforow">Save to<b>Movies/Clotch</b></div>
+
+              <div class="section">Capture</div>
+              <div class="togglerow"><span class="txt">Auto-detect highlights</span><span class="switch on"></span></div>
+              <div class="togglerow"><span class="txt">Separate audio tracks</span><span class="switch on"></span></div>
+              <div class="togglerow"><span class="txt">Mute microphone</span><span class="switch"></span></div>
+
+              <div class="section">Discord</div>
+              <div class="togglerow"><span class="txt">Show status on Discord</span><span class="switch on" id="discord-switch"></span></div>
+
+              <div class="discord">
+                <div class="line off">Presence is off</div>
+                <div class="line" data-when="unreachable"><span class="ring"></span> Clotch is running, waiting for a game</div>
+                <div class="line live" data-when="connected"><span class="ring filled"></span> Playing Valorant</div>
+
+                <div class="why" data-when="unreachable">Discord isn't reachable from this phone yet.</div>
+
+                <div class="actions" data-when="unreachable">
+                  <button class="pill">Retry</button>
+                  <button class="pill">Share status</button>
+                </div>
+              </div>
+
+              <div class="section">Appearance</div>
+              <div class="togglerow"><span class="txt">Dark theme</span><span class="switch on" id="dark-switch"></span></div>
+
+              <div class="footer">Clotch for Android</div>
+            </div>
+          </section>
+
+        </div>
+
+        <nav class="tabbar">
+          <div class="tabs" role="tablist">
+            <button class="tab" role="tab" aria-selected="true" data-tab="clips">Clips</button>
+            <button class="tab" role="tab" aria-selected="false" data-tab="stats">Stats</button>
+            <button class="tab" role="tab" aria-selected="false" data-tab="settings">Settings</button>
+          </div>
+          <button class="record">● Save clip</button>
+        </nav>
+      </div>
+
+      <div class="navbar"><span></span></div>
+    </div>
+  </div>
+  <p class="caption">Mirrors <code>MainActivity.java</code> + <code>Theme.java</code></p>
+</div>
+
+<script>
+  const root = document.documentElement;
+
+  // Segmented controls: one pressed button per group.
+  function wire(segId, attr, onChange) {
+    const seg = document.getElementById(segId);
+    seg.addEventListener('click', (e) => {
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      seg.querySelectorAll('button').forEach(b =>
+        b.setAttribute('aria-pressed', String(b === btn)));
+      document.documentElement.setAttribute(attr, btn.dataset.v);
+      if (onChange) onChange(btn.dataset.v);
+    });
+  }
+
+  wire('seg-theme', 'data-theme', null);
+  // data-theme is read from <html>, so keep the two in step.
+  document.getElementById('seg-theme').addEventListener('click', (e) => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    root.setAttribute('data-theme', btn.dataset.v);
+    document.getElementById('dark-switch').classList.toggle('on', btn.dataset.v === 'dark');
+  });
+
+  wire('seg-clips', 'data-clips', null);
+  wire('seg-discord', 'data-discord', null);
+
+  // "Show status on Discord" flips between the reachable/connected states and
+  // the card's off state, matching refreshDiscordRow()'s `enabled` branch.
+  let discordPrev = 'off';
+  document.getElementById('seg-discord').addEventListener('click', (e) => {
+    const btn = e.target.closest('button');
+    if (btn) discordPrev = btn.dataset.v;
+  });
+  const discordSwitch = document.getElementById('discord-switch');
+  const discordOn = () => root.getAttribute('data-discord') !== 'disabled';
+  discordSwitch.parentElement.addEventListener('click', () => {
+    const next = !discordOn();
+    root.setAttribute('data-discord', next ? discordPrev : 'disabled');
+    discordSwitch.classList.toggle('on', next);
+  });
+
+  // The other switches are cosmetic: the app persists them, but nothing on this
+  // screen depends on their value, so the preview only needs the knob to move.
+  ['auto-detect highlights', 'separate audio tracks', 'mute microphone'].forEach(name => {
+    const row = [...document.querySelectorAll('.togglerow .txt')]
+      .find(t => t.textContent === name);
+    if (!row) return;
+    const sw = row.parentElement.querySelector('.switch');
+    row.parentElement.addEventListener('click', () => sw.classList.toggle('on'));
+  });
+  // Tabs mirror showTab(): title text, selected colour, pane swap.
+  const titles = { clips: 'Clips', stats: 'Stats', settings: 'Settings' };
+  document.querySelectorAll('.tab').forEach(tab => {
+    tab.addEventListener('click', () => {
+      document.querySelectorAll('.tab').forEach(t =>
+        t.setAttribute('aria-selected', String(t === tab)));
+      document.querySelectorAll('.pane').forEach(p =>
+        p.classList.toggle('active', p.id === 'pane-' + tab.dataset.tab));
+      document.getElementById('title').textContent = titles[tab.dataset.tab];
+      document.querySelector('.content').scrollTop = 0;
+    });
+  });
+
+  // The in-app dark switch and the preview theme control are the same setting.
+  document.getElementById('dark-switch').addEventListener('click', () => {
+    const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    root.setAttribute('data-theme', next);
+    document.getElementById('dark-switch').classList.toggle('on', next === 'dark');
+    document.querySelectorAll('#seg-theme button').forEach(b =>
+      b.setAttribute('aria-pressed', String(b.dataset.v === next)));
+  });
+
+  // Pills inside the app behave like the real ones: one active per row.
+  document.querySelectorAll('.pills').forEach(row => {
+    row.addEventListener('click', (e) => {
+      const btn = e.target.closest('.pill');
+      if (!btn) return;
+      row.querySelectorAll('.pill').forEach(p =>
+        p.setAttribute('aria-pressed', String(p === btn)));
+    });
+  });
+</script>
+</body>
+</html>
